@@ -46,8 +46,8 @@
               "id": "d7a97a5860423f15f9cb248f5b1270090806d1d2",
               "name": "Config.trace",
               "display": "Config.trace",
-              "value": "false",
               "deprecated": "Use verbose instead.",
+              "value": "false",
               "content": [
                 {
                   "type": "admonition",

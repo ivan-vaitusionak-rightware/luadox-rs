@@ -10,7 +10,7 @@
 //! asks, with whatever element the renderer had most recently focused. A field's `@{Foo}`
 //! therefore resolves relative to the collection it is rendered under, not to the field.
 
-use crate::ir::{Content, Deprecated, Fragment, ItemId, Kind, SeeRef};
+use crate::ir::{Content, Fragment, ItemId, Kind, SeeRef};
 use crate::json::Json;
 use crate::parse::Parser;
 
@@ -138,11 +138,11 @@ fn self_section(parser: &mut Parser, colref: ItemId, extra: Vec<(&str, Json)>) -
         section.set("symbol", item.symbol.clone().into());
         section.set("heading", item.heading.clone().into());
     }
-    if let Some(deprecated) = &parser.item(colref).flags.deprecated {
-        section.set("deprecated", deprecated_json(deprecated));
-    }
     if let Some(since) = parser.item(colref).flags.since.clone() {
         section.set_if("since", Json::Str(since));
+    }
+    if let Some(deprecated) = deprecated_json(parser, colref) {
+        section.set("deprecated", deprecated);
     }
     for (key, value) in extra {
         section.set_if(key, value);
@@ -169,14 +169,14 @@ fn field(parser: &mut Parser, id: ItemId) -> Json {
     if let Some(meta) = parser.item(id).meta.clone() {
         out.set_if("meta", Json::Str(meta));
     }
-    if let Some(value) = parser.item(id).value.clone() {
-        out.set("value", Json::Str(value));
-    }
-    if let Some(deprecated) = &parser.item(id).flags.deprecated {
-        out.set("deprecated", deprecated_json(deprecated));
-    }
     if let Some(since) = parser.item(id).flags.since.clone() {
         out.set_if("since", Json::Str(since));
+    }
+    if let Some(deprecated) = deprecated_json(parser, id) {
+        out.set("deprecated", deprecated);
+    }
+    if let Some(value) = parser.item(id).value.clone() {
+        out.set("value", Json::Str(value));
     }
     let content = render_content(parser, id);
     if !content.is_falsy() {
@@ -229,13 +229,15 @@ fn function(parser: &mut Parser, id: ItemId) -> Json {
     out
 }
 
-/// Presence signals deprecation; the value is the explanation, or `true` when the tag was
+/// Presence signals deprecation; the value is the explanation, its cross references
+/// resolved against the focused element as the content's are, or `true` when the tag was
 /// bare.
-fn deprecated_json(deprecated: &Deprecated) -> Json {
-    match &deprecated.explanation {
-        Some(explanation) => Json::Str(explanation.clone()),
+fn deprecated_json(parser: &mut Parser, id: ItemId) -> Option<Json> {
+    let deprecated = parser.item(id).flags.deprecated.clone()?;
+    Some(match deprecated.explanation {
+        Some(explanation) => Json::Str(parser.resolve_text(&explanation)),
         None => Json::Bool(true),
-    }
+    })
 }
 
 fn named_refs(parser: &Parser, ids: &[ItemId]) -> Json {
