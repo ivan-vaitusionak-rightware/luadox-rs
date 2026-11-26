@@ -1,0 +1,17 @@
+{
+  "allowed": [],
+  "diagnostics": [
+    {
+      "category": "undocumented-section-members",
+      "file": "section_members.lua",
+      "line": 6,
+      "message": "Tools.LIMIT has no doc comment"
+    },
+    {
+      "category": "undocumented-section-members",
+      "file": "section_members.lua",
+      "line": 20,
+      "message": "Tools.AFTER has no doc comment"
+    }
+  ]
+}

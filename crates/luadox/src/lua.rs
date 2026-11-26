@@ -14,19 +14,31 @@ use std::collections::{BTreeMap, HashSet};
 
 use full_moon::ast::punctuated::Punctuated;
 use full_moon::ast::{
-    Assignment, Expression, Field, FunctionBody, FunctionDeclaration, Index, LocalAssignment,
-    LocalFunction, Suffix, Var,
+    Assignment, Block, Expression, Field, FunctionBody, FunctionDeclaration, Index,
+    LocalAssignment, LocalFunction, Suffix, Var,
 };
 use full_moon::node::Node;
 use full_moon::tokenizer::{Position, Token, TokenType};
 use full_moon::visitors::Visitor;
 
-/// An assignment as the source writes it: the name assigned to, and the literal
-/// right-hand side when the Python's scanner would have kept one.
+/// An assignment as the source writes it: the name assigned to, the literal right-hand
+/// side when the Python's scanner would have kept one, and where in the file it sits.
 #[derive(Debug, Clone)]
 pub struct FieldDecl {
     pub symbol: String,
     pub value: Option<String>,
+    pub placement: Placement,
+}
+
+/// Where a declaration sits in the file's block structure. The Python counts `function`,
+/// `if`, `do` and `repeat` against `end` and `until` line by line; here the parse tree says
+/// it, so a one-line `do ... end` or a keyword inside a long string cannot miscount.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement {
+    /// A statement of the file's own chunk, or a key of a table constructor written there.
+    TopLevel,
+    /// Inside a function body or a `do`, loop or branch block.
+    Nested,
 }
 
 /// A function as the source declares it. `symbol` keeps the colon of `Class:method`,
@@ -151,6 +163,7 @@ pub fn parse(path: &str, source: &str) -> SourceFile {
         source: &source,
         assignments: BTreeMap::new(),
         functions: BTreeMap::new(),
+        blocks: 0,
     };
     collector.visit_ast(&ast);
 
@@ -214,6 +227,8 @@ struct Collector<'a> {
     source: &'a str,
     assignments: BTreeMap<u32, FieldDecl>,
     functions: BTreeMap<u32, FunctionDecl>,
+    /// How many blocks enclose the node being visited; the file's own chunk is the first.
+    blocks: usize,
 }
 
 impl Collector<'_> {
@@ -241,9 +256,16 @@ impl Collector<'_> {
     }
 
     fn add_assignment(&mut self, line: u32, symbol: String, value: Option<String>) {
-        self.assignments
-            .entry(line)
-            .or_insert(FieldDecl { symbol, value });
+        let placement = if self.blocks > 1 {
+            Placement::Nested
+        } else {
+            Placement::TopLevel
+        };
+        self.assignments.entry(line).or_insert(FieldDecl {
+            symbol,
+            value,
+            placement,
+        });
     }
 
     /// The literal a field is assigned: the whole right-hand side, several expressions
@@ -286,6 +308,14 @@ fn unquote(s: &str) -> String {
 }
 
 impl Visitor for Collector<'_> {
+    fn visit_block(&mut self, _: &Block) {
+        self.blocks += 1;
+    }
+
+    fn visit_block_end(&mut self, _: &Block) {
+        self.blocks -= 1;
+    }
+
     fn visit_function_declaration(&mut self, node: &FunctionDeclaration) {
         let Some(pos) = node.function_token().start_position() else {
             return;
@@ -466,6 +496,31 @@ function L:real() end
         };
         assert_eq!(d.symbol, "second");
         assert_eq!(d.value.as_deref(), Some("1, 2"));
+    }
+
+    #[test]
+    fn an_assignment_inside_any_block_is_nested() {
+        let source = "\
+M.a = 1
+function M.f()
+    M.b = 2
+end
+do M.c = 3 end
+if M.a then
+    M.d = 4
+end
+M.t = {
+    e = 5,
+}
+";
+        let file = parse("<test>", source);
+        let placement = |n: u32| file.fields.get(&n).map(|d| d.placement);
+        assert_eq!(placement(1), Some(Placement::TopLevel));
+        assert_eq!(placement(3), Some(Placement::Nested));
+        assert_eq!(placement(5), Some(Placement::Nested));
+        assert_eq!(placement(7), Some(Placement::Nested));
+        assert_eq!(placement(9), Some(Placement::TopLevel));
+        assert_eq!(placement(10), Some(Placement::TopLevel));
     }
 
     #[test]

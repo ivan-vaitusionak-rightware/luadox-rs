@@ -1,0 +1,62 @@
+{
+  "apiVersion": "v1alpha1",
+  "kind": "luadox",
+  "name": "LuaDox Fixture",
+  "title": "Fixture",
+  "classes": [],
+  "modules": [
+    {
+      "id": "987cff7329644b5f597e2417abf4cda9b94559f9",
+      "type": "module",
+      "name": "Tools",
+      "sections": [
+        {
+          "id": "987cff7329644b5f597e2417abf4cda9b94559f9",
+          "type": "module",
+          "symbol": "Tools",
+          "heading": "Tools"
+        },
+        {
+          "id": "9423caa7c10016376697fad9bf38bec11150dbf2",
+          "type": "section",
+          "symbol": "Constants",
+          "heading": "Constants",
+          "content": [
+            {
+              "type": "markdown",
+              "value": "An explicit section takes undocumented top-level assignments as members."
+            }
+          ],
+          "fields": [
+            {
+              "id": "78d20b8f1784f66486dcc40f8883321151c97000",
+              "name": "Tools.LIMIT",
+              "display": "Tools.LIMIT",
+              "value": "10"
+            },
+            {
+              "id": "f4a9189dff6b8cc265b182dd808165b3b4002b22",
+              "name": "Tools.AFTER",
+              "display": "Tools.AFTER",
+              "value": "20"
+            }
+          ],
+          "functions": [
+            {
+              "id": "3b2fb13d5efd1bf9eb3ee1760987e65be9936ddd",
+              "name": "Tools.defaults",
+              "display": "Tools.defaults",
+              "content": [
+                {
+                  "type": "markdown",
+                  "value": "Builds the table of defaults."
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "manuals": []
+}

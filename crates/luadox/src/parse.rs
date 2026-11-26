@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::diag::{Category, Diagnostics};
 use crate::ir::{Flags, Item, ItemId, Items, Kind, Order, RawLine, RefId, SeeRef};
-use crate::lua::{self, SourceFile};
+use crate::lua::{self, Placement, SourceFile};
 use crate::settings::Settings;
 use crate::tags::{self, Tag};
 use crate::util;
@@ -793,16 +793,17 @@ impl Parser {
         };
         let name = decl.symbol.clone();
         self.ensure_name(member_scope);
-        // A section stays open to the end of the file, so an assignment in a later
-        // function body sits inside it too. A member is written `<collection>.<name>`;
-        // a local is not, which separates the two without reading the code's structure.
+        // A section stays open to the end of the file, so a member is an assignment
+        // written `<collection>.<name>` at the top level of the file: not a local, and not
+        // code in a function body or any other block.
         let qualified = name.starts_with(&format!("{}.", self.item(member_scope).name));
+        let top_level = decl.placement == Placement::TopLevel;
         // A `__`-prefixed name is a metamethod or internal by Lua convention.
         let internal = name
             .rsplit('.')
             .next()
             .is_some_and(|tail| tail.starts_with("__"));
-        if internal || !(in_enum || qualified) {
+        if internal || !(in_enum || (qualified && top_level)) {
             return;
         }
 

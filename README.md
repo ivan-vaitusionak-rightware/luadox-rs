@@ -44,6 +44,9 @@ The configuration file is the one the Python tool reads; see the
 - Output does not depend on the machine: files are read in sorted order and mime types come
   from a fixed table.
 - A field value spanning several lines is kept rather than dropped.
+- Whether an undocumented assignment sits at the top level of the file, and so can be a
+  section member, comes from the parse tree: a one-line `do ... end` or a keyword inside a
+  long string does not miscount it.
 - A `@compact` row that would receive a code block, heading or list is reported as a
   `compact-block-content` diagnostic instead of being rendered unreadably.
 - A default sidebar template is built in, and output is written with LF line endings.
