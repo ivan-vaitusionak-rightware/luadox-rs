@@ -76,6 +76,8 @@ struct Renderer<'a> {
     classnames: HashSet<String>,
     /// The names of every `@enum`, which a function defined on one is checked against.
     enum_names: HashSet<String>,
+    /// The classes and tables `[luals] open_classes` names.
+    open: HashSet<ItemId>,
     mixin_suffix: String,
     mixin_phrase: String,
 }
@@ -94,12 +96,14 @@ pub fn render(parser: &mut Parser, toprefs: &[ItemId]) -> Result<String, Error> 
     let mixin_suffix = parser.settings.luals.mixin_suffix.clone();
     let mixin_phrase = parser.settings.luals.mixin_doc_phrase.clone();
     let globals = parse_globals(&parser.settings.luals.globals)?;
+    let open = resolve_open_classes(parser, &parser.settings.luals.open_classes)?;
 
     let mut r = Renderer {
         parser,
         lines: Vec::new(),
         classnames,
         enum_names,
+        open,
         mixin_suffix,
         mixin_phrase,
     };
@@ -144,6 +148,25 @@ pub fn render(parser: &mut Parser, toprefs: &[ItemId]) -> Result<String, Error> 
 
     r.insert_namespace_stubs();
     Ok(r.lines.join("\n").trim_end().to_string() + "\n")
+}
+
+/// The classes and tables whose members are added at runtime, such as by a factory, so
+/// accessing one is not reported as an undefined field. A name that is no documented class
+/// or non-enum table would leave the element it meant closed without a word, so it fails
+/// the run.
+fn resolve_open_classes(parser: &Parser, value: &str) -> Result<HashSet<ItemId>, Error> {
+    let mut open = HashSet::new();
+    for line in value.lines() {
+        for name in util::shlex_split(line) {
+            match parser.refs.get(&name).copied() {
+                Some(id) if matches!(parser.item(id).kind, Kind::Class | Kind::Table) => {
+                    open.insert(id);
+                }
+                _ => return Err(Error::LualsOpenClass(name)),
+            }
+        }
+    }
+    Ok(open)
 }
 
 /// `name[:type]` tokens, whitespace-separated and quotable across several indented lines.
@@ -203,6 +226,7 @@ impl Renderer<'_> {
             decl += &format!(" : {}", parents.join(", "));
         }
         self.out(decl);
+        self.emit_open(topref);
         for col in self.parser.item(topref).collections.clone() {
             for id in self.parser.item(col).functions.clone() {
                 if let Definition::Constructor = self.definition(id) {
@@ -300,9 +324,17 @@ impl Renderer<'_> {
         // so members default to the same permissive `any` as a class field.
         let name = self.parser.item(col).name.clone();
         self.out(format!("---@class {name}"));
+        self.emit_open(col);
         self.out(format!("{name} = {{}}"));
         self.out("");
         self.emit_members(col);
+    }
+
+    /// Lets a class or table named in `[luals] open_classes` take any member.
+    fn emit_open(&mut self, id: ItemId) {
+        if self.open.contains(&id) {
+            self.out("---@field [string] any");
+        }
     }
 
     /// An `@enum` as LuaLS's native `---@enum`: the annotation precedes a table literal
@@ -877,6 +909,30 @@ mod tests {
         assert_eq!(owner_of("a.b:c"), Some("a.b"));
         assert_eq!(owner_of("global"), None);
         assert_eq!(owner_of("a.b c"), None);
+    }
+
+    #[test]
+    fn open_classes_name_documented_classes_and_plain_tables_only() {
+        let Ok(settings) =
+            crate::settings::Settings::from_config(&crate::config::Config::default())
+        else {
+            panic!("an empty configuration must be valid");
+        };
+        let mut parser = Parser::new(settings);
+        parser.parse_source(
+            "open.lua",
+            "--- @class Widget\n\n--- @table Records\nRecords = {}\n\n--- @enum Mode\nMode = {\n    --- One.\n    One = 1,\n}\n",
+        );
+        let Ok(open) = resolve_open_classes(&parser, "Widget\n  Records") else {
+            panic!("a class and a table may be open");
+        };
+        assert_eq!(open.len(), 2);
+        for bad in ["Mode", "Missing", "Mode.One"] {
+            match resolve_open_classes(&parser, bad) {
+                Err(Error::LualsOpenClass(name)) => assert_eq!(name, bad),
+                other => panic!("{bad} must be refused, got {other:?}"),
+            }
+        }
     }
 
     #[test]

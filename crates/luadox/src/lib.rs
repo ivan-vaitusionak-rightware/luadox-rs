@@ -47,6 +47,8 @@ pub enum Error {
     ManualSpec(String),
     /// A `[luals] globals` token that is not `name[:type]`.
     LualsGlobal(String),
+    /// A `[luals] open_classes` name that is no documented class or non-enum table.
+    LualsOpenClass(String),
     Io {
         path: PathBuf,
         source: io::Error,
@@ -98,6 +100,11 @@ impl fmt::Display for Error {
             Self::LualsGlobal(token) => write!(
                 f,
                 "invalid [luals] globals token \"{token}\": expected name[:type]"
+            ),
+            Self::LualsOpenClass(name) => write!(
+                f,
+                "invalid [luals] open_classes name \"{name}\": expected a documented class \
+                 or non-enum table"
             ),
             Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
             Self::WriterPanicked => write!(f, "writer thread panicked"),

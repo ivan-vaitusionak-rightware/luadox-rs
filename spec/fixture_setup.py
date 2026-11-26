@@ -39,6 +39,7 @@ EXTRA_CONFIG = {
         'globals = app:Application env',
         'mixin_suffix = Metadata',
         'mixin_doc_phrase = Inherits properties from',
+        'open_classes = Application',
     ],
 }
 

@@ -50,6 +50,8 @@ The configuration file is the one the Python tool reads; see the
 - A `@compact` row that would receive a code block, heading or list is reported as a
   `compact-block-content` diagnostic instead of being rendered unreadably.
 - A default sidebar template is built in, and output is written with LF line endings.
+- A `[luals] open_classes` name may be an `@alias`: it opens the class it names, where the
+  Python accepts the alias and then leaves the class closed.
 
 ## Tests
 

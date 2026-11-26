@@ -11,6 +11,7 @@ env = nil
 
 ---The application object type.
 ---@class Application
+---@field [string] any
 Application = {}
 
 ---A widget.

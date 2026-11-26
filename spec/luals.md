@@ -82,6 +82,15 @@ nothing is written. The parse context is cleared (`ref=None, file=None, line=Non
 before the block is emitted, so a diagnostic raised while mapping a global's type carries
 no file or line.
 
+`[luals] open_classes` is split the same way, into names of classes and tables whose
+members are added at runtime (built by a factory, say), so accessing one is not reported as
+an undefined field. Each name is looked up in `parser.refs`; one that is no documented
+class or non-`@enum` table **exits 1** after
+`log.critical('invalid [luals] open_classes name "%s": expected a documented class or
+non-enum table', name)`, because it would otherwise leave the element it meant closed
+without a word. An open class or table gets `---@field [string] any` right after its
+`---@class` line (§3.2, §3.4).
+
 > `luals_config`: `globals = app:Application env` produces
 > ```
 > -- Globals injected into the script execution environment.
@@ -158,7 +167,7 @@ renderer, which is the shortest description of §7.
 | `parser.refs_by_id` | `@see` names and the mixin-phrase lookup |
 | `parser.resolve_ref` | type-name resolution (§5) |
 | `parser.diagnostics` | the two categories this renderer raises (§8) |
-| `config` | `[luals] globals`, `mixin_suffix`, `mixin_doc_phrase`; `project.title`/`name` |
+| `config` | `[luals] globals`, `mixin_suffix`, `mixin_doc_phrase`, `open_classes`; `project.title`/`name` |
 
 Note what is **not** there: `ref.display` (the derived name; only the `@display` flag of
 a function is read), `ref.title`, `col.compact`, `col.level`,
@@ -194,6 +203,7 @@ The renderer then walks that list and, for each topref:
 ```
 <doc comment>                                ← §4.3, omitted when the content is empty
 ---@class <name>[ : <parent>[, <parent>…]]
+---@field [string] any                        ← only when open_classes names it (§1.3)
 ---@overload fun(<param>: <type>, …): <type>  ← one per constructor, in collection order
 <name> = {}
                                              ← one empty line
@@ -247,6 +257,7 @@ header directly, and the module's own doc comment, if the file had one, is **los
 ```
 <doc comment>                                ← heading first, then content (§4.3)
 ---@class <col.name>
+---@field [string] any                        ← only when open_classes names it (§1.3)
 <col.name> = {}
                                              ← one empty line
 <members>                                    ← §3.5
@@ -597,11 +608,11 @@ Emitted since luadox 1.4.0, as the closing `Since <version>.` paragraph of §4.3
 | `@meta` on a *function* | `_emit_field` appends `*<meta>*`; `_emit_function` does not, so a function's `@meta` is dropped where the html renderer shows it (*unverified*: the fixtures only put `@meta` on a field) |
 
 **There are no type aliases in the output at all.** The renderer emits `---@meta`,
-`---@class`, `---@overload` (constructors only), `---@enum`, `---@type`, `---@param`,
-`---@return`, `---@deprecated` and the `inject-field` `---@diagnostic` line of §4.2, and
-nothing else. `---@alias`,
-`---@field`, `---@generic`, `---@operator`, `---@nodiscard` and `---@package` never
-appear. In particular a class's members are emitted as *assignments*
+`---@class`, `---@field [string] any` (open classes only), `---@overload` (constructors
+only), `---@enum`, `---@type`, `---@param`, `---@return`, `---@deprecated` and the
+`inject-field` `---@diagnostic` line of §4.2, and nothing else. `---@alias`,
+a named `---@field`, `---@generic`, `---@operator`, `---@nodiscard` and `---@package`
+never appear. In particular a class's members are emitted as *assignments*
 (`Widget.label = nil`) rather than as `---@field` lines on the class.
 
 ---

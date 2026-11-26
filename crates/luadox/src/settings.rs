@@ -53,13 +53,15 @@ pub struct Templates {
     pub sidebar: Option<String>,
 }
 
-/// The `[luals]` section. `globals` is kept as written: the LuaLS renderer parses it,
-/// and a malformed token is its error to report.
+/// The `[luals]` section. `globals` and `open_classes` are kept as written: the LuaLS
+/// renderer parses them, and a malformed one is its error to report -- `open_classes`
+/// names elements, which only exist once every file is read.
 #[derive(Debug, Clone, Default)]
 pub struct Luals {
     pub mixin_suffix: String,
     pub mixin_doc_phrase: String,
     pub globals: String,
+    pub open_classes: String,
 }
 
 /// One topbar link. The Python has no fallback for a missing `text` and dies on it; an
@@ -136,6 +138,7 @@ impl Settings {
                 mixin_suffix: config.get_or("luals", "mixin_suffix", ""),
                 mixin_doc_phrase: config.get_or("luals", "mixin_doc_phrase", ""),
                 globals: config.get_or("luals", "globals", ""),
+                open_classes: config.get_or("luals", "open_classes", ""),
             },
             links: links.into_iter().map(|(_, link)| link).collect(),
         })
