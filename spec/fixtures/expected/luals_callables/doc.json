@@ -1,0 +1,171 @@
+{
+  "apiVersion": "v1alpha1",
+  "kind": "luadox",
+  "name": "LuaDox Fixture",
+  "title": "Fixture",
+  "classes": [
+    {
+      "id": "42e904cf2f8e40c956c0117f1a12db00b9f53ea5",
+      "type": "class",
+      "name": "Factory",
+      "sections": [
+        {
+          "id": "42e904cf2f8e40c956c0117f1a12db00b9f53ea5",
+          "type": "class",
+          "symbol": "Factory",
+          "heading": "Factory",
+          "content": [
+            {
+              "type": "markdown",
+              "value": "A class constructed by a documented factory return."
+            }
+          ],
+          "functions": [
+            {
+              "id": "df105917244cac1f0db55861ec6e27c7fe6b9828",
+              "name": "Factory.new",
+              "display": "Factory",
+              "content": [
+                {
+                  "type": "markdown",
+                  "value": "Creates a product."
+                }
+              ],
+              "returns": [
+                {
+                  "types": [
+                    {
+                      "name": "Widget",
+                      "refid": "b325db938a25407e452fbf426e16590ec91f88ec"
+                    }
+                  ],
+                  "content": [
+                    {
+                      "type": "markdown",
+                      "value": "The product."
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "b325db938a25407e452fbf426e16590ec91f88ec",
+      "type": "class",
+      "name": "Widget",
+      "sections": [
+        {
+          "id": "b325db938a25407e452fbf426e16590ec91f88ec",
+          "type": "class",
+          "symbol": "Widget",
+          "heading": "Widget",
+          "content": [
+            {
+              "type": "markdown",
+              "value": "A class constructed by calling it."
+            }
+          ],
+          "functions": [
+            {
+              "id": "24099b5a766d20eadcec555812f0262cdc1c272b",
+              "name": "Widget.initialize",
+              "display": "Widget",
+              "content": [
+                {
+                  "type": "markdown",
+                  "value": "Creates a widget."
+                }
+              ],
+              "params": [
+                {
+                  "name": "name",
+                  "types": [
+                    {
+                      "name": "string"
+                    }
+                  ],
+                  "content": [
+                    {
+                      "type": "markdown",
+                      "value": "The widget's name."
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "2a08b249376904ec46f5beaaacdb77084e3cd1cf",
+              "name": "Widget.move",
+              "display": "Widget:move",
+              "content": [
+                {
+                  "type": "markdown",
+                  "value": "Moves the widget."
+                }
+              ],
+              "params": [
+                {
+                  "name": "x",
+                  "types": [
+                    {
+                      "name": "number"
+                    }
+                  ],
+                  "content": [
+                    {
+                      "type": "markdown",
+                      "value": "The new position."
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "7eafedc266c52967a3cd49d62af1ce9c0589d014",
+              "name": "Widget.move_1",
+              "display": "Widget:move",
+              "content": [
+                {
+                  "type": "markdown",
+                  "value": "Moves the widget by a vector, an overload of move."
+                }
+              ],
+              "params": [
+                {
+                  "name": "v",
+                  "types": [
+                    {
+                      "name": "table"
+                    }
+                  ],
+                  "content": [
+                    {
+                      "type": "markdown",
+                      "value": "The new position."
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "8fceb498c50f70b4a4476ccc8eeaddc8e1a12964",
+              "name": "Widget.reset",
+              "display": "Reset",
+              "content": [
+                {
+                  "type": "markdown",
+                  "value": "A function whose display is not a callable path."
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "modules": [],
+  "manuals": []
+}

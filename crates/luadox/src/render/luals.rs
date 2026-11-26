@@ -60,6 +60,16 @@ const LUADOX_VERSION: &str = "1.4.0";
 /// How far an `---@enum` member is indented inside its table literal.
 const MEMBER_INDENT: &str = "    ";
 
+/// What a function is in the definitions file.
+enum Definition {
+    /// Displayed as its class, the form a caller writes to construct an instance -- a
+    /// middleclass initializer, or a native constructor and its overloads. It is not
+    /// defined: it makes the class callable, as an `---@overload` on the class.
+    Constructor,
+    /// Defined under this callable path.
+    Function(String),
+}
+
 struct Renderer<'a> {
     parser: &'a mut Parser,
     lines: Vec<String>,
@@ -193,9 +203,56 @@ impl Renderer<'_> {
             decl += &format!(" : {}", parents.join(", "));
         }
         self.out(decl);
+        for col in self.parser.item(topref).collections.clone() {
+            for id in self.parser.item(col).functions.clone() {
+                if let Definition::Constructor = self.definition(id) {
+                    let overload = self.constructor_overload(id);
+                    self.out(overload);
+                }
+            }
+        }
         self.out(format!("{} = {{}}", self.parser.item(topref).name));
         self.out("");
         self.emit_collections(topref);
+    }
+
+    /// Whether a function constructs its class or is defined under a callable path. The
+    /// path is its `@display` when that is one, being the documented form a caller writes
+    /// -- an overload `Class:f_1` displayed as `Class:f` is merged by LuaLS into `Class:f`
+    /// -- and otherwise the real source-level callable.
+    fn definition(&self, id: ItemId) -> Definition {
+        let item = self.parser.item(id);
+        let topref = self.parser.item(self.parser.topref(id));
+        match &item.flags.display {
+            Some(display) if topref.kind == Kind::Class && *display == topref.name => {
+                Definition::Constructor
+            }
+            Some(display) if is_callable_path(display) => Definition::Function(display.clone()),
+            _ => Definition::Function(item.symbol.clone()),
+        }
+    }
+
+    /// The `---@overload` that makes a class callable with its constructor's parameters,
+    /// returning what the constructor documents, or else an instance of the class.
+    fn constructor_overload(&mut self, id: ItemId) -> String {
+        self.parser.focus(id);
+        let item = self.parser.item(id);
+        let (params, returns) = (item.params.clone(), item.returns.clone());
+        let class = self.parser.item(self.parser.topref(id)).name.clone();
+        let params: Vec<String> = params
+            .iter()
+            .map(|param| format!("{}: {}", param.name, self.map_type(&param.types)))
+            .collect();
+        let returns: Vec<String> = returns
+            .iter()
+            .map(|ret| self.map_type(&ret.types))
+            .collect();
+        let returns = if returns.is_empty() {
+            class
+        } else {
+            returns.join(", ")
+        };
+        format!("---@overload fun({}): {returns}", params.join(", "))
     }
 
     fn emit_module(&mut self, topref: ItemId) {
@@ -303,6 +360,10 @@ impl Renderer<'_> {
     }
 
     fn emit_function(&mut self, id: ItemId) {
+        let Definition::Function(target) = self.definition(id) else {
+            // Emitted as an `---@overload` on its class instead (see `emit_class`).
+            return;
+        };
         self.parser.focus(id);
         let lines = self.content_lines(id);
         self.emit_doc(id, lines, "");
@@ -341,15 +402,12 @@ impl Renderer<'_> {
         }
 
         let names: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
-        // `symbol` is the real source-level callable -- `Class:method`, `Class.func` or a
-        // bare global -- so it produces the correct definition in every case.
-        let symbol = self.parser.item(id).symbol.clone();
-        if owner_of(&symbol).is_some_and(|owner| self.enum_names.contains(owner)) {
+        if owner_of(&target).is_some_and(|owner| self.enum_names.contains(owner)) {
             // LuaLS reports `inject-field` for a function added to an `---@enum` table,
             // wherever it is defined, though the function resolves with its annotations.
             self.out("---@diagnostic disable-next-line: inject-field");
         }
-        self.out(format!("function {symbol}({}) end", names.join(", ")));
+        self.out(format!("function {target}({}) end", names.join(", ")));
         self.out("");
     }
 
@@ -606,6 +664,24 @@ impl Renderer<'_> {
     }
 }
 
+/// `name`, `a.b.name` or `a.b:name`: a path a function can be defined under.
+fn is_callable_path(path: &str) -> bool {
+    let (dotted, method) = match path.split_once(':') {
+        Some((dotted, method)) => (dotted, Some(method)),
+        None => (path, None),
+    };
+    dotted.split('.').all(is_word) && method.is_none_or(is_word)
+}
+
+/// A name as Python's `[A-Za-z_]\w*` reads it: `\w` takes any Unicode letter or digit.
+fn is_word(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_alphanumeric() || c == '_')
+}
+
 /// The table a function is defined on: its path up to the last `.` or `:`, when an
 /// identifier follows it.
 fn owner_of(target: &str) -> Option<&str> {
@@ -783,6 +859,16 @@ mod tests {
             parse_globals("a.b.c").ok(),
             Some(vec![("a.b.c".into(), "any".into())])
         );
+    }
+
+    #[test]
+    fn a_callable_path_is_dotted_names_with_at_most_one_method() {
+        assert!(is_callable_path("Widget"));
+        assert!(is_callable_path("ui.Widget:move"));
+        assert!(!is_callable_path("Widget:move:again"));
+        assert!(!is_callable_path("Reset everything"));
+        assert!(!is_callable_path("widget.hide()"));
+        assert!(!is_callable_path(""));
     }
 
     #[test]

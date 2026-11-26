@@ -150,6 +150,7 @@ renderer, which is the shortest description of §7.
 | `col.heading`, `col.content`, `col.name` | a `@table`'s doc comment and name (§3.4) |
 | `col.flags['enum']`, `ref.value` | the `---@enum` form and each member's value (§3.6) |
 | `flags['since']`, `flags['deprecated']` | the closing `Since` paragraph and `---@deprecated` of every doc comment (§4.3) |
+| a function's `flags['display']`, `ref.topref` | whether it constructs its class, and the path it is defined under (§4.2) |
 | `col.fields`, `col.functions` | members, in that order (§3.2) |
 | `ref.content`, `ref.meta`, `ref.types` | a field's doc comment and type (§4.1) |
 | `ref.symbol`, `ref.name`, `ref.scope` | a field's assignment target (§4.1) |
@@ -159,7 +160,8 @@ renderer, which is the shortest description of §7.
 | `parser.diagnostics` | the two categories this renderer raises (§8) |
 | `config` | `[luals] globals`, `mixin_suffix`, `mixin_doc_phrase`; `project.title`/`name` |
 
-Note what is **not** there: `ref.display`, `ref.title`, `col.compact`, `col.level`,
+Note what is **not** there: `ref.display` (the derived name; only the `@display` flag of
+a function is read), `ref.title`, `col.compact`, `col.level`,
 `flags['fullnames']`, `flags['order']`.
 
 ---
@@ -192,10 +194,21 @@ The renderer then walks that list and, for each topref:
 ```
 <doc comment>                                ← §4.3, omitted when the content is empty
 ---@class <name>[ : <parent>[, <parent>…]]
+---@overload fun(<param>: <type>, …): <type>  ← one per constructor, in collection order
 <name> = {}
                                              ← one empty line
 <collections>
 ```
+
+A constructor is a function of the class whose `@display` is the class's name: the form a
+caller writes to construct an instance, such as a middleclass `initialize` or a native
+constructor and its overloads. It is not defined (§4.2); its `---@overload` makes the class
+callable with its parameters, each `<name>: <type>` through §5, returning its `@treturn`
+types joined with `, `, or the class itself when it documents none.
+
+> `luals_callables`: `Widget:initialize` displayed as `Widget` becomes
+> `---@overload fun(name: string): Widget`; `Factory.new` displayed as `Factory` with
+> `@treturn Widget` becomes `---@overload fun(): Widget`.
 
 `<name>` is `topref.name`; `@display` is not consulted. Parents come from §6; the ` : `
 and the `, ` between names appear only when there is at least one parent.
@@ -359,9 +372,18 @@ function <symbol>(<names>) end
   definition is preceded by `---@diagnostic disable-next-line: inject-field`: LuaLS reports
   `inject-field` for any function added to an `---@enum` table, wherever it is defined,
   though the function still resolves with its annotations.
-- The definition line uses `ref.symbol`, so a method keeps its colon
-  (`function Widget:move(x, y) end`) and a function written as `Shell.make` keeps its
-  dot even when it is emitted inside another class's block.
+- A constructor (§3.2) emits nothing here.
+- The definition line uses the function's `@display` when that is a callable path —
+  `name`, `a.b.name` or `a.b:name`, the documented form a caller writes — and `ref.symbol`
+  otherwise. So an overload `Class:f_1` displayed as `Class:f` is defined as `Class:f`,
+  which LuaLS merges as an overload of it; a method keeps its colon
+  (`function Widget:move(x, y) end`); and a function written as `Shell.make` keeps its dot
+  even when it is emitted inside another class's block. `@display` takes one word, so a
+  display written as prose is cut to its first word, which is a callable path.
+
+> `luals_callables`: `Widget:move_1` displayed as `Widget:move` is defined as
+> `function Widget:move(v) end`; `Widget.reset` displayed as `Reset everything` is defined
+> as `function Reset() end`.
 - The parameter list is `', '.join(name for name, _, _ in ref.params)`.
 
 > `class_basic`: two `@treturn` produce two `---@return … # …` lines; `Widget.reset`
@@ -568,17 +590,18 @@ Emitted since luadox 1.4.0, as the closing `Since <version>.` paragraph of §4.3
 |---|---|
 | `@section` | sections vanish; their members are emitted inline, indistinguishable from the class's own |
 | `@compact` | no effect whatsoever on this renderer |
-| `@display`, `@fullnames` | names come from `name`/`symbol`; the display name is never used |
+| `@display` on anything but a function, `@fullnames` | names come from `name`/`symbol` |
 | field values | every field is `= nil` |
 | `ManualRef` | manual pages produce nothing |
 | an implicit module's own doc comment | lost (§3.3) |
 | `@meta` on a *function* | `_emit_field` appends `*<meta>*`; `_emit_function` does not, so a function's `@meta` is dropped where the html renderer shows it (*unverified*: the fixtures only put `@meta` on a field) |
 
 **There are no type aliases in the output at all.** The renderer emits `---@meta`,
-`---@class`, `---@enum`, `---@type`, `---@param`, `---@return`, `---@deprecated` and the
-`inject-field` `---@diagnostic` line of §4.2, and nothing else. `---@alias`,
-`---@field`, `---@overload`, `---@generic`, `---@operator`, `---@nodiscard` and
-`---@package` never appear. In particular a class's members are emitted as *assignments*
+`---@class`, `---@overload` (constructors only), `---@enum`, `---@type`, `---@param`,
+`---@return`, `---@deprecated` and the `inject-field` `---@diagnostic` line of §4.2, and
+nothing else. `---@alias`,
+`---@field`, `---@generic`, `---@operator`, `---@nodiscard` and `---@package` never
+appear. In particular a class's members are emitted as *assignments*
 (`Widget.label = nil`) rather than as `---@field` lines on the class.
 
 ---
