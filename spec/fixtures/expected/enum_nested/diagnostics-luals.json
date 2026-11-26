@@ -1,0 +1,11 @@
+{
+  "allowed": [],
+  "diagnostics": [
+    {
+      "category": "structure",
+      "file": "enum_nested.lua",
+      "line": 13,
+      "message": "@enum Mode cannot contain a nested table (Mode.Extra); enum members must be integer constants"
+    }
+  ]
+}

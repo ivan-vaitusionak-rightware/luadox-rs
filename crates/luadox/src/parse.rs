@@ -879,6 +879,9 @@ impl Parser {
         for tag in parsed {
             handled += 1;
             if let Some((kind, name)) = tag.collection() {
+                if kind.is_table() {
+                    self.report_nested_in_enum(scopes, kind, name, path, n);
+                }
                 // A class replaces any class already in scope: nested classes are not a
                 // thing, and the new one must not be scoped inside the old.
                 if kind == Kind::Class
@@ -1006,6 +1009,38 @@ impl Parser {
             });
         }
         block
+    }
+
+    /// A table declared inside an `@enum` takes a constructor key that can never be an
+    /// integer member, and would drop out of the closed enumeration silently. The enclosing
+    /// enum is still the innermost scope when the nested tag is read, and that is the only
+    /// place the nesting shows: the nested table does not record the enum as a parent.
+    fn report_nested_in_enum(
+        &mut self,
+        scopes: &[ItemId],
+        kind: Kind,
+        name: &str,
+        path: &str,
+        n: u32,
+    ) {
+        let Some(scope) = scopes.last().copied() else {
+            return;
+        };
+        if self.item(scope).kind != Kind::Enum {
+            return;
+        }
+        self.ensure_name(scope);
+        let nested = if kind == Kind::Enum { "enum" } else { "table" };
+        self.diagnostics.add(
+            Category::Structure,
+            format!(
+                "@enum {} cannot contain a nested {nested} ({name}); enum members must be \
+                 integer constants",
+                self.item(scope).name
+            ),
+            Some(path),
+            Some(n),
+        );
     }
 
     // -- manual pages -----------------------------------------------------------

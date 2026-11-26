@@ -1,0 +1,134 @@
+{
+  "apiVersion": "v1alpha1",
+  "kind": "luadox",
+  "name": "LuaDox Fixture",
+  "title": "Fixture",
+  "classes": [],
+  "modules": [
+    {
+      "id": "0903f7814f2b7caec9941c08b3baab52b83f776f",
+      "type": "module",
+      "name": "enum_nested",
+      "sections": [
+        {
+          "id": "0903f7814f2b7caec9941c08b3baab52b83f776f",
+          "type": "module",
+          "symbol": "enum_nested",
+          "heading": "enum_nested",
+          "functions": [
+            {
+              "id": "7b5a31a2110090e7b4d39111fac2101941acfd20",
+              "name": "Mode.name",
+              "display": "Mode.name",
+              "content": [
+                {
+                  "type": "markdown",
+                  "value": "Converts a mode to its name."
+                }
+              ],
+              "params": [
+                {
+                  "name": "mode",
+                  "types": [
+                    {
+                      "name": "Mode",
+                      "refid": "ebfba92691a1ab83ca000783fef51c8a1417b5af"
+                    }
+                  ],
+                  "content": [
+                    {
+                      "type": "markdown",
+                      "value": "The mode."
+                    }
+                  ]
+                }
+              ],
+              "returns": [
+                {
+                  "types": [
+                    {
+                      "name": "string"
+                    }
+                  ],
+                  "content": [
+                    {
+                      "type": "markdown",
+                      "value": "The name."
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "ebfba92691a1ab83ca000783fef51c8a1417b5af",
+          "type": "table",
+          "symbol": "Mode",
+          "heading": "A closed enumeration that also carries a function and a nested table",
+          "enum": true,
+          "fields": [
+            {
+              "id": "7ef93063f26446651bc0f06f0f9aa40f7e6db891",
+              "name": "Mode.First",
+              "display": "Mode.First",
+              "since": "1.1",
+              "value": "1",
+              "content": [
+                {
+                  "type": "markdown",
+                  "value": "The first mode."
+                }
+              ]
+            },
+            {
+              "id": "25a71afceaf44efefcbccd1e719357b82c0aebac",
+              "name": "Mode.Second",
+              "display": "Mode.Second",
+              "deprecated": "Use First.",
+              "value": "2",
+              "content": [
+                {
+                  "type": "admonition",
+                  "level": "deprecated",
+                  "title": "Deprecated",
+                  "content": [
+                    {
+                      "type": "markdown",
+                      "value": "Use First."
+                    }
+                  ]
+                },
+                {
+                  "type": "markdown",
+                  "value": "The second mode."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "d9db571a81be3c1286d5c5a33eebdfcd0075f0d4",
+          "type": "table",
+          "symbol": "Mode.Extra",
+          "heading": "A nested table, which an enum cannot hold",
+          "fields": [
+            {
+              "id": "ed213010d61e96307b73516628ca60e4640f79b2",
+              "name": "Mode.Extra.Value",
+              "display": "Mode.Extra.Value",
+              "value": "3",
+              "content": [
+                {
+                  "type": "markdown",
+                  "value": "A value in the nested table."
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "manuals": []
+}
