@@ -6,9 +6,8 @@
 //! Two properties of the Python shape almost every rule here, and both are easy to lose:
 //!
 //!   * **Every `out(...)` is one line of the page, joined with `\n` at the end.** So an
-//!     empty string is a blank line, and `out(self._since(colref))` costs a line whether
-//!     or not the element has a `@since`. Several of the blank lines in the output exist
-//!     for no other reason.
+//!     empty string is a blank line, and a line that may have nothing to say -- a `@since`
+//!     stamp -- is pushed only when it has something.
 //!   * **The root path depends on what the renderer is currently looking at**, not on
 //!     what is being linked. `_get_root_path` reads the context ref, which the walk
 //!     mutates, so the same reference renders a different href from two different pages.
@@ -787,7 +786,9 @@ impl Renderer<'_> {
                 "<h2 class=\"{}\" id=\"{symbol}\">{heading}",
                 kind.as_str()
             ));
-            out.push(&self.since(col));
+            if let Some(since) = self.since(col) {
+                out.push(&since);
+            }
             out.push(&self.permalink(&symbol));
             out.push("</h2>");
             out.push("<div class=\"inner\">");
@@ -812,11 +813,14 @@ impl Renderer<'_> {
         }
     }
 
-    fn since(&self, id: ItemId) -> String {
-        match &self.parser.item(id).flags.since {
-            Some(version) => format!("<span class=\"tag since\">since {version}</span>"),
-            None => String::new(),
-        }
+    /// The stamp of an element that carries `@since`. The version is free-form author
+    /// text, so it is escaped: a `<` or `&` in it is shown, not read as markup.
+    fn since(&self, id: ItemId) -> Option<String> {
+        let version = self.parser.item(id).flags.since.as_deref()?;
+        Some(format!(
+            "<span class=\"tag since\">since {}</span>",
+            escape(version)
+        ))
     }
 
     fn hierarchy(&mut self, col: ItemId, out: &mut Lines) {
@@ -941,9 +945,10 @@ impl Renderer<'_> {
                 let (name, title) = (item.name.clone(), item.title.clone());
                 if columns.fields_compact {
                     let marker = self.deprecated_marker(id);
+                    let since = self.since(id).unwrap_or_default();
                     let link = self.permalink(&name);
                     out.line(format_args!(
-                        "<td class=\"name\"><var id=\"{name}\">{title}</var>{enum_value}{marker}{link}</td>"
+                        "<td class=\"name\"><var id=\"{name}\">{title}</var>{enum_value}{marker}{since}{link}</td>"
                     ));
                 } else {
                     out.line(format_args!(
@@ -1016,9 +1021,10 @@ impl Renderer<'_> {
                         .collect::<Vec<_>>()
                         .join(", ");
                     let marker = self.deprecated_marker(id);
+                    let since = self.since(id).unwrap_or_default();
                     let link = self.permalink(&name);
                     out.line(format_args!(
-                        "<td class=\"name\"><var id=\"{name}\">{display}</var>({params}){marker}{link}</td>"
+                        "<td class=\"name\"><var id=\"{name}\">{display}</var>({params}){marker}{since}{link}</td>"
                     ));
                 } else {
                     out.line(format_args!(
@@ -1120,7 +1126,9 @@ impl Renderer<'_> {
             if let Some(meta) = self.parser.item(id).meta.clone().filter(|m| !m.is_empty()) {
                 out.line(format_args!("<span class=\"tag meta\">{meta}</span>"));
             }
-            out.push(&self.since(id));
+            if let Some(since) = self.since(id) {
+                out.push(&since);
+            }
             out.push(&self.permalink(&name));
             out.push("</dt>");
             out.push("<dd>");
@@ -1160,7 +1168,9 @@ impl Renderer<'_> {
             if let Some(meta) = self.parser.item(id).meta.clone().filter(|m| !m.is_empty()) {
                 out.line(format_args!("<span class=\"tag meta\">{meta}</span>"));
             }
-            out.push(&self.since(id));
+            if let Some(since) = self.since(id) {
+                out.push(&since);
+            }
             out.push(&self.permalink(&name));
             out.push("</dt>");
             out.push("<dd>");
@@ -1315,6 +1325,22 @@ struct Columns {
 }
 
 /// `<p>…</p>` with the tags sliced off, which is what the Python's `[3:-4]` does.
+/// Text made safe to place in html, the way Python's `html.escape` does it, quotes included.
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#x27;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 fn strip_paragraph(html: &str) -> String {
     let body = html.strip_prefix("<p>").unwrap_or(html);
     body.strip_suffix("</p>").unwrap_or(body).to_string()
@@ -1362,6 +1388,14 @@ mod tests {
         assert_eq!(
             format_template("<a href=\"{root}x.css?{version}\">{unknown}", &fields),
             "<a href=\"../x.css?abc1234\">{unknown}"
+        );
+    }
+
+    #[test]
+    fn escaping_covers_markup_and_both_quotes() {
+        assert_eq!(
+            escape(r#"2.0 <beta> & "rc" 'x'"#),
+            "2.0 &lt;beta&gt; &amp; &quot;rc&quot; &#x27;x&#x27;"
         );
     }
 

@@ -70,8 +70,9 @@ manager, `_render_html(topref, lines)`. The frame is:
 ```
 
 Each `out(...)` call appends one element of a list that is finally joined with `'\n'`, so
-**an empty string yields an empty line**. Several rules below exist only because of that:
-`out(self._since(colref))` emits a blank line whenever the element has no `@since`.
+**an empty string yields an empty line**. A line that may have nothing to say is therefore
+pushed only when it has something: a `@since` stamp is (§6). Luadox before 1.4.0 pushed it
+regardless, which left a blank line under every element without one.
 
 ### HT-2.1 Titles and the body class
 
@@ -372,18 +373,19 @@ For each collection of the topref, in `topref.collections` order:
 </div>
 ```
 
-`{since}` is `<span class="tag since">since {version}</span>` or the empty string, which
-still costs a line. `{heading}` is:
+`{since}` is `<span class="tag since">since {version}</span>`, with the version escaped by
+`html.escape` (quotes included) because it is free-form text, and the line is left out
+when the element has no `@since`. `{heading}` is:
 
 - `'{Type} <code>{colref.heading}</code>'` when the collection is the class or module
   itself — the heading being its own symbol;
 - `_markdown_to_html(colref.heading)` with every `<p>` and `</p>` removed otherwise. The
   markdown renderer's trailing newline survives the strip, so a section or table heading
-  produces **one extra blank line** before the `since`/permalink lines.
+  produces **one blank line** before the `since`/permalink lines.
 
-> `compact`: `<h2 class="section" id="Flags">Flags` followed by two blank lines;
-> `class_basic`: `<h2 class="class" id="Widget">Class <code>Widget</code>` followed by
-> one.
+> `compact`: `<h2 class="section" id="Flags">Flags` followed by one blank line;
+> `class_basic`: `<h2 class="class" id="Widget">Class <code>Widget</code>` followed
+> directly by the permalink.
 
 ### HT-6.1 Hierarchy and parents (classes only)
 
@@ -466,7 +468,7 @@ A field row:
 <!-- not compact -->
 <td class="name"><a href="#{name}"><var>{title}</var></a>{enum value}</td>
 <!-- compact -->
-<td class="name"><var id="{name}">{title}</var>{enum value}{deprecated}{permalink}</td>
+<td class="name"><var id="{name}">{title}</var>{enum value}{deprecated}{since}{permalink}</td>
 
 <td class="meta types">{types}</td>     <!-- when the field has @type -->
 <td class="meta"></td>                  <!-- else, when any field in the collection has one -->
@@ -480,7 +482,7 @@ A function row is the same shape with `<td class="doc">` **always** emitted, the
 
 ```html
 <td class="name"><a href="#{name}"><var>{display}</var></a>()</td>
-<td class="name"><var id="{name}">{display}</var>({params}){deprecated}{permalink}</td>
+<td class="name"><var id="{name}">{display}</var>({params}){deprecated}{since}{permalink}</td>
 ```
 
 where `display` is `ref.display_compact` when the function's scope is a class (the topsym
@@ -491,6 +493,7 @@ without markdown rendering — unlike the field one.
 `{enum value}` is `' = <span class="value">{ref.value}</span>'` when the collection has
 the `enum` flag and the field captured a literal, and empty otherwise. `{deprecated}` is
 `<span class="tag deprecated">deprecated</span>` and appears **only in compact rows**.
+`{since}` is the stamp of §6, inline, and empty when the element has no `@since`.
 
 The doc cell is:
 
@@ -518,7 +521,7 @@ Emitted when the collection has fields and they are not compact:
 <span class="icon"></span><var>{ref.display}</var>{enum value}
 <span class="tag type">{types}</span>         <!-- when @type -->
 <span class="tag meta">{ref.meta}</span>      <!-- when @meta, raw -->
-{since}
+{since}                                       <!-- when @since -->
 {permalink}
 </dt>
 <dd>
@@ -536,7 +539,7 @@ Emitted when the collection has fields and they are not compact:
 <dt id="{name}">
 <span class="icon"></span><var>{ref.display}</var>({params})
 <span class="tag meta">{ref.meta}</span>
-{since}
+{since}                                       <!-- when @since -->
 {permalink}
 </dt>
 <dd>
