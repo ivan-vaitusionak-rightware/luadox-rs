@@ -305,7 +305,7 @@ checksum = "47f142fe24a9c9944451e8349de0a56af5f3e7226dc46f3ed4d4ecc0b85af75e"
 
 [[package]]
 name = "luadox"
-version = "0.1.0"
+version = "1.4.0"
 dependencies = [
  "blake2",
  "comrak",
@@ -316,7 +316,7 @@ dependencies = [
 
 [[package]]
 name = "luadox-cli"
-version = "0.1.0"
+version = "1.4.0"
 dependencies = [
  "clap",
  "luadox",

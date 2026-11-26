@@ -34,6 +34,8 @@ Usage: luadox [OPTIONS] [FILE]...
       --diagnostics-json <FILE>  write every diagnostic to FILE as JSON
       --diagnostics-root <DIR>   base directory those paths are relative to
       --nofollow                 do not follow require()d files
+  -h, --help                     Print help
+  -V, --version                  Print version
 ```
 
 The configuration file is the one the Python tool reads; see the

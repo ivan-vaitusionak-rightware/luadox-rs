@@ -52,10 +52,9 @@ const LUALS_BUILTIN_TYPES: [&str; 13] = [
 /// produces a false type error on correct code.
 const DEFAULT_FIELD_TYPE: &str = "any";
 
-/// The version string the header carries. It is the Python package's, not this crate's:
-/// the file says which luadox generated it, and two implementations of one specification
-/// generating different headers would be a difference in output.
-const LUADOX_VERSION: &str = "1.4.0";
+/// The version the header carries: the luadox release this crate reproduces, which is the
+/// crate's own version, so the header and `--version` name the same release.
+const LUADOX_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// How far an `---@enum` member is indented inside its table literal.
 const MEMBER_INDENT: &str = "    ";

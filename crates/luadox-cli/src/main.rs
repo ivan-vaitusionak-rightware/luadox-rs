@@ -8,7 +8,7 @@ use luadox::diag::Category;
 use luadox::{Options, Renderer};
 
 #[derive(Parser)]
-#[command(name = "luadox", bin_name = "luadox")]
+#[command(name = "luadox", bin_name = "luadox", version)]
 struct Args {
     /// luadox configuration file
     #[arg(short, long, value_name = "FILE")]
