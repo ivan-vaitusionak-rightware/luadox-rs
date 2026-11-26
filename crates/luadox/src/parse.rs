@@ -958,15 +958,13 @@ impl Parser {
                     .explain(desc),
                 Tag::Meta(value) => self.scanned(&mut block).flags.meta = Some(value),
                 Tag::Since(version) => {
-                    if version.is_empty() {
+                    if let Err(refused) = self.scanned(&mut block).flags.stamp_since(version) {
                         self.diagnostics.add(
                             Category::Structure,
-                            "@since requires a version, ignoring",
+                            refused.to_string(),
                             Some(path),
                             Some(n),
                         );
-                    } else {
-                        self.scanned(&mut block).flags.since = Some(version);
                     }
                 }
                 Tag::Inherits(names) => {

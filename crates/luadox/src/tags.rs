@@ -28,7 +28,8 @@ pub enum Tag {
     Deprecated(Option<String>),
     Inherits(Vec<String>),
     Meta(String),
-    Since(String),
+    /// The version, which a bare `@since` lacks.
+    Since(Option<String>),
     Scope(String),
     Rename(String),
     Display(String),
@@ -257,7 +258,7 @@ fn build(name: &str, args: &[&str]) -> Result<Vec<Tag>, TagError> {
         }),
         "deprecated" => Tag::Deprecated(var_string(args, 0)),
         "inherits" => Tag::Inherits(args.iter().map(|s| s.to_string()).collect()),
-        "since" => Tag::Since(var_string(args, 0).unwrap_or_default()),
+        "since" => Tag::Since(var_string(args, 0)),
         "type" => Tag::Type(pipe_list(need(name, args, 0)?)),
         "order" => Tag::Order(order(args)?),
         "code" => Tag::Code {
@@ -474,6 +475,15 @@ mod tests {
             panic!("a stray argument after the class name must be rejected");
         };
         assert!(err.detail.contains("@class Widget: Node"), "{err}");
+    }
+
+    #[test]
+    fn a_bare_since_parses_without_a_version() {
+        assert_eq!(one("--- @since"), Some(Tag::Since(None)));
+        assert_eq!(
+            one("--- @since 2.0 beta"),
+            Some(Tag::Since(Some("2.0 beta".into())))
+        );
     }
 
     #[test]

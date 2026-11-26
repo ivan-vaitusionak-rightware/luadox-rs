@@ -178,6 +178,44 @@ pub struct Flags {
     pub order: Option<Order>,
 }
 
+impl Flags {
+    /// Records `@since`: the one version an element first appeared in. A tag with no
+    /// version, or a second tag, is refused and changes nothing; the first version stays.
+    pub fn stamp_since(&mut self, version: Option<String>) -> Result<(), SinceRefused> {
+        let Some(version) = version else {
+            return Err(SinceRefused::NoVersion);
+        };
+        match &self.since {
+            Some(first) => Err(SinceRefused::Repeated {
+                first: first.clone(),
+                ignored: version,
+            }),
+            None => {
+                self.since = Some(version);
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Why a `@since` did not stamp its element.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SinceRefused {
+    NoVersion,
+    Repeated { first: String, ignored: String },
+}
+
+impl fmt::Display for SinceRefused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoVersion => write!(f, "@since requires a version, ignoring"),
+            Self::Repeated { first, ignored } => {
+                write!(f, "repeated @since (already {first}), ignoring {ignored}")
+            }
+        }
+    }
+}
+
 /// What `@deprecated` said. Repeated tags accumulate, so no explanation is silently
 /// dropped; the explanation is `None` only when every tag was bare.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -500,5 +538,26 @@ impl Item {
             Kind::Pseudo => Page::Search,
             Kind::Field | Kind::Function | Kind::Section | Kind::Table | Kind::Enum => return None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn since_keeps_the_first_version_and_refuses_the_rest() {
+        let mut flags = Flags::default();
+        assert_eq!(flags.stamp_since(None), Err(SinceRefused::NoVersion));
+        assert_eq!(flags.since, None);
+        assert_eq!(flags.stamp_since(Some("1.0".into())), Ok(()));
+        assert_eq!(
+            flags.stamp_since(Some("1.1".into())),
+            Err(SinceRefused::Repeated {
+                first: "1.0".into(),
+                ignored: "1.1".into()
+            })
+        );
+        assert_eq!(flags.since.as_deref(), Some("1.0"));
     }
 }
