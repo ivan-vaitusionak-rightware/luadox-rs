@@ -33,11 +33,11 @@ function Tight.spaced(a, b, c) end
 ---@return any
 function Tight.unknown() end
 
----**Deprecated**
 ---use Tight.spaced
 ---
 ---really
 ---Deprecated twice.
+---@deprecated
 ---@return any
 function Tight.old() end
 

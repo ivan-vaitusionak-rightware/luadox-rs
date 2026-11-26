@@ -4,6 +4,8 @@
 -- This file is generated. Do not edit.
 
 ---A class whose version is not markup.
+---
+---Since 2.0 <beta> & "rc".
 ---@class Stamp
 Stamp = {}
 
@@ -12,18 +14,26 @@ Stamp = {}
 Stamp.bare = nil
 
 ---A field whose since repeats; the first version is kept.
+---
+---Since 1.0.
 ---@type any
 Stamp.twice = nil
 
 ---A method that is new.
+---
+---Since 1.5.
 ---@return any
 function Stamp:fresh() end
 
 ---A compact field.
+---
+---Since 3.0.
 ---@type any
 Stamp.row = nil
 
----**Deprecated**
 ---A compact method.
+---
+---Since 3.1.
+---@deprecated
 ---@return any
 function Stamp:old() end

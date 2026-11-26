@@ -13,10 +13,12 @@ function Mode.name(mode) end
 ---@enum Mode
 Mode = {
     ---The first mode.
+    ---
+    ---Since 1.1.
     First = 1,
-    ---**Deprecated**
     ---Use First.
     ---The second mode.
+    ---@deprecated
     Second = 2,
 }
 

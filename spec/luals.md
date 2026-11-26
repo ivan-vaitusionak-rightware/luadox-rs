@@ -149,6 +149,7 @@ renderer, which is the shortest description of §7.
 | `topref.collections` | the emission order of members (§3.2) |
 | `col.heading`, `col.content`, `col.name` | a `@table`'s doc comment and name (§3.4) |
 | `col.flags['enum']`, `ref.value` | the `---@enum` form and each member's value (§3.6) |
+| `flags['since']`, `flags['deprecated']` | the closing `Since` paragraph and `---@deprecated` of every doc comment (§4.3) |
 | `col.fields`, `col.functions` | members, in that order (§3.2) |
 | `ref.content`, `ref.meta`, `ref.types` | a field's doc comment and type (§4.1) |
 | `ref.symbol`, `ref.name`, `ref.scope` | a field's assignment target (§4.1) |
@@ -159,7 +160,7 @@ renderer, which is the shortest description of §7.
 | `config` | `[luals] globals`, `mixin_suffix`, `mixin_doc_phrase`; `project.title`/`name` |
 
 Note what is **not** there: `ref.display`, `ref.title`, `col.compact`, `col.level`,
-`flags['since']`, `flags['deprecated']`, `flags['fullnames']`, `flags['order']`.
+`flags['fullnames']`, `flags['order']`.
 
 ---
 
@@ -368,12 +369,21 @@ function <symbol>(<names>) end
 
 ### LS-4.3 A doc comment
 
-`_emit_doc(lines)` is the only way a comment reaches the output:
+`_emit_doc(ref, lines, indent)` is the only way a comment reaches the output:
 
 1. pop leading lines whose `.strip()` is empty;
 2. pop trailing ones likewise;
-3. emit `'---' + line` for a line with content, and exactly `'---'` for a line that is
-   empty or whitespace-only.
+3. when the element has `@since`, append `Since <version>.` — after an empty line, unless
+   no line is left. LuaLS has no native `@since`, so the version closes the comment as a
+   paragraph of its own;
+4. emit `indent + '---' + line` for a line with content, and exactly `indent + '---'` for
+   a line that is empty or whitespace-only;
+5. when the element is deprecated, emit `indent + '---@deprecated'`, LuaLS's own
+   annotation, which strikes the element through wherever it is used. The explanation is
+   already in the lines: the prerender stage's Deprecated admonition, which §4.4 renders
+   without its title.
+
+`indent` is empty everywhere except for an `---@enum` member (§3.6).
 
 There is no wrapping, no re-indenting, no escaping and no length limit: a content line
 is passed through byte-for-byte after the `---`. A line that already begins with `-`
@@ -389,7 +399,7 @@ simply concatenates — a snippet's own `-- comment` becomes `----- comment`.
 | fragment | lines produced |
 |---|---|
 | `Markdown` | `_strip_links(md.get()).split('\n')` — every line of the markdown, links reduced to their text |
-| `Admonition` | `**<title>**`, then the admonition's own content recursively |
+| `Admonition` | `**<title>**`, then the admonition's own content recursively; a `deprecated` one is its content alone, with no title |
 | `SeeAlso` | `See also: <name>, <name>…` — one line, `', '.join`, **omitted entirely when the fragment carries no ids** |
 
 - An admonition's title is `_strip_links(elem.title)` when it has one, and
@@ -534,22 +544,23 @@ Emitted since luadox 1.4.0 (§3.6). Before it, an `@enum` was a `---@class` with
 
 ### LS-7.2 `---@deprecated`
 
-Not emitted either. `@deprecated` reaches the output only as the admonition the prerender
-stage inserts at **position 0** of the element's content, which §4.4 renders as
-`**Deprecated**` followed by the explanation — *before* the element's own description.
+Emitted since luadox 1.4.0 (§4.3). The explanation still leads the description, as the
+admonition the prerender stage inserts at **position 0** of the content, now without its
+`**Deprecated**` title.
 
 > `deprecated_since`:
 > ```
-> ---**Deprecated**
 > ---Use Modern instead.
 > ---A legacy class.
+> ---
+> ---Since 1.2.
+> ---@deprecated
 > ---@class Legacy
 > ```
 
 ### LS-7.3 `@since`
 
-Not emitted in any form. `flags['since']` is set by the parser, read by the html renderer,
-and ignored here.
+Emitted since luadox 1.4.0, as the closing `Since <version>.` paragraph of §4.3.
 
 ### LS-7.4 Everything else that is dropped
 
@@ -564,8 +575,8 @@ and ignored here.
 | `@meta` on a *function* | `_emit_field` appends `*<meta>*`; `_emit_function` does not, so a function's `@meta` is dropped where the html renderer shows it (*unverified*: the fixtures only put `@meta` on a field) |
 
 **There are no type aliases in the output at all.** The renderer emits `---@meta`,
-`---@class`, `---@enum`, `---@type`, `---@param`, `---@return` and the `inject-field`
-`---@diagnostic` line of §4.2, and nothing else. `---@alias`,
+`---@class`, `---@enum`, `---@type`, `---@param`, `---@return`, `---@deprecated` and the
+`inject-field` `---@diagnostic` line of §4.2, and nothing else. `---@alias`,
 `---@field`, `---@overload`, `---@generic`, `---@operator`, `---@nodiscard` and
 `---@package` never appear. In particular a class's members are emitted as *assignments*
 (`Widget.label = nil`) rather than as `---@field` lines on the class.
@@ -630,35 +641,3 @@ or genuinely undetermined.
 7. **What the language server does with the output** is out of scope. The one place this
    spec asserts intent rather than behaviour is the `---@return any` fallback (§4.2), and
    the code comment there is the only record of why.
-
----
-
-## 10. Appendix: the newer renderer on `origin/pr4-review`
-
-The fork's PR lineage carries a LuaLS renderer that is strictly newer than the oracle's.
-It is **not** what Phase 3 must reproduce, and it is recorded here only so that whoever
-implements Phase 3 chooses deliberately rather than discovering it later. The delta,
-which is `git diff <oracle> origin/pr4-review -- luadox/render/luals.py`:
-
-1. **`---@deprecated`** emitted for any element with the flag, immediately after the doc
-   comment. The Deprecated admonition then renders **without** its `**Deprecated**`
-   title, keeping only the explanation.
-2. **`--- Since <version>.`** emitted as a plain doc line for `@since`, after the
-   deprecation annotation. (LuaLS has no native `@since`.)
-3. **`---@enum`** for an `@enum` table, replacing the `---@class` form entirely:
-   ```
-   ---@enum <name>
-   <name> = {
-       ---<doc line>
-       ---@deprecated
-       <member symbol> = <value or nil>,
-   }
-   ```
-   with four-space indentation, a trailing comma on every member, and the member's
-   captured literal value.
-4. `@inherits` read only as a list, the untyped double-report of §8.2 removed, and two
-   line-wrap-only changes.
-
-Adopting it changes the expected output of the `enum`, `deprecated_since` and `types`
-fixtures, and it is a change to the *oracle*, not to the port: make it there first, so
-the differential still compares two implementations of one specification.

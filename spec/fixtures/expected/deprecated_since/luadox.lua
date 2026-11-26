@@ -3,20 +3,24 @@
 -- Fixture
 -- This file is generated. Do not edit.
 
----**Deprecated**
 ---Use Modern instead.
 ---A legacy class.
+---
+---Since 1.2.
+---@deprecated
 ---@class Legacy
 Legacy = {}
 
----**Deprecated**
 ---An old field, deprecated with no explanation.
+---
+---Since 2.0.
+---@deprecated
 ---@type any
 Legacy.old = nil
 
----**Deprecated**
 ---Call Modern instead.
 ---An old method.
+---@deprecated
 ---@return any
 function Legacy:run() end
 

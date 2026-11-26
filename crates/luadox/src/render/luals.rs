@@ -16,7 +16,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use crate::ir::{Content, Fragment, ItemId, Kind, RefId, SeeRef};
+use crate::ir::{AdmonitionLevel, Content, Fragment, ItemId, Kind, RefId, SeeRef};
 use crate::parse::Parser;
 use crate::util;
 use crate::Error;
@@ -186,7 +186,7 @@ impl Renderer<'_> {
     fn emit_class(&mut self, topref: ItemId) {
         self.parser.focus(topref);
         let lines = self.content_lines(topref);
-        self.emit_doc(lines, "");
+        self.emit_doc(topref, lines, "");
         let mut decl = format!("---@class {}", self.parser.item(topref).name);
         let parents = self.class_parents(topref);
         if !parents.is_empty() {
@@ -204,7 +204,7 @@ impl Renderer<'_> {
         // table, so its members are emitted as globals and its own doc comment is lost.
         if !self.parser.item(topref).implicit {
             let lines = self.content_lines(topref);
-            self.emit_doc(lines, "");
+            self.emit_doc(topref, lines, "");
             self.out(format!("{} = {{}}", self.parser.item(topref).name));
             self.out("");
         }
@@ -233,7 +233,7 @@ impl Renderer<'_> {
             vec![strip_links(&heading)]
         };
         lines.extend(self.content_lines(col));
-        self.emit_doc(lines, "");
+        self.emit_doc(col, lines, "");
         if self.parser.item(col).kind == Kind::Enum {
             self.emit_enum(col);
             return;
@@ -259,7 +259,7 @@ impl Renderer<'_> {
         for id in self.parser.item(col).fields.clone() {
             self.parser.focus(id);
             let lines = self.content_lines(id);
-            self.emit_doc(lines, MEMBER_INDENT);
+            self.emit_doc(id, lines, MEMBER_INDENT);
             // A member with no parsed value, which `validate_enums` reported, stays as
             // `Member = nil`: the file is never executed and LuaLS keeps the key, so
             // leaving it out would turn correct uses into undefined fields.
@@ -289,7 +289,7 @@ impl Renderer<'_> {
         if let Some(meta) = self.parser.item(id).meta.clone().filter(|m| !m.is_empty()) {
             lines.push(format!("*{}*", strip_links(&meta)));
         }
-        self.emit_doc(lines, "");
+        self.emit_doc(id, lines, "");
         let types = self.parser.item(id).types.clone();
         let typ = if types.is_empty() {
             DEFAULT_FIELD_TYPE.to_string()
@@ -305,7 +305,7 @@ impl Renderer<'_> {
     fn emit_function(&mut self, id: ItemId) {
         self.parser.focus(id);
         let lines = self.content_lines(id);
-        self.emit_doc(lines, "");
+        self.emit_doc(id, lines, "");
 
         let params = self.parser.item(id).params.clone();
         for param in &params {
@@ -386,6 +386,13 @@ impl Renderer<'_> {
                 Fragment::Markdown(md) => {
                     lines.extend(strip_links(&md.get()).split('\n').map(str::to_string));
                 }
+                // `---@deprecated` says it natively (see `emit_doc`), so the box keeps only
+                // its explanation, not its title.
+                Fragment::Admonition {
+                    level: AdmonitionLevel::Deprecated,
+                    content,
+                    ..
+                } => lines.extend(self.content_to_lines(content)),
                 Fragment::Admonition { title, content, .. } => {
                     let title = strip_links(title);
                     lines.push(format!("**{title}**"));
@@ -414,13 +421,22 @@ impl Renderer<'_> {
         text.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
-    /// Emits markdown as a `---` comment at `indent`, trimming the blank lines around it.
-    fn emit_doc(&mut self, mut lines: Vec<String>, indent: &str) {
+    /// Emits an element's doc comment at `indent`: its markdown lines, with the blank ones
+    /// around them trimmed, then what LuaLS has no markdown for. There is no native
+    /// `@since`, so the version closes the comment as a paragraph of its own; `@deprecated`
+    /// is LuaLS's own `---@deprecated`, which strikes the element through where it is used.
+    fn emit_doc(&mut self, id: ItemId, mut lines: Vec<String>, indent: &str) {
         while lines.first().is_some_and(|l| l.trim().is_empty()) {
             lines.remove(0);
         }
         while lines.last().is_some_and(|l| l.trim().is_empty()) {
             lines.pop();
+        }
+        if let Some(version) = &self.parser.item(id).flags.since {
+            if !lines.is_empty() {
+                lines.push(String::new());
+            }
+            lines.push(format!("Since {version}."));
         }
         for line in lines {
             // No wrapping, no escaping, no length limit: a content line goes through
@@ -430,6 +446,9 @@ impl Renderer<'_> {
             } else {
                 self.out(format!("{indent}---{line}"));
             }
+        }
+        if self.parser.item(id).flags.deprecated.is_some() {
+            self.out(format!("{indent}---@deprecated"));
         }
     }
 

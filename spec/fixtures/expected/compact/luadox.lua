@@ -10,9 +10,9 @@ Config = {}
 ---@type any
 Config.verbose = nil
 
----**Deprecated**
 ---Use verbose instead.
 ---Enables tracing.
+---@deprecated
 ---@type any
 Config.trace = nil
 
