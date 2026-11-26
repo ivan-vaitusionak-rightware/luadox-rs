@@ -203,6 +203,20 @@ impl Parser {
                     }
                     returns.push((types.clone(), body));
                 }
+                // A manual page's tags are only read here, so `@since` stamps the section
+                // being assembled, by the same rule as a source element's.
+                Tag::Since(version) => {
+                    let Some(id) = self.ctx.item else { continue };
+                    if let Err(refused) = self.item_mut(id).flags.stamp_since(version.clone()) {
+                        let (file, line) = (self.ctx.file.clone(), self.ctx.line);
+                        self.diagnostics.add(
+                            Category::Structure,
+                            refused.to_string(),
+                            file.as_deref(),
+                            line,
+                        );
+                    }
+                }
                 Tag::See(names) => {
                     let mut refs = Vec::new();
                     for name in names.clone() {

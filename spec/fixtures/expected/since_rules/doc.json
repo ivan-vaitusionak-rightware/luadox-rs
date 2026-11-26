@@ -1,0 +1,172 @@
+{
+  "apiVersion": "v1alpha1",
+  "kind": "luadox",
+  "name": "LuaDox Fixture",
+  "title": "Fixture",
+  "classes": [
+    {
+      "id": "465e0841dcbaee0b50f0929a1864a4b2f685ff22",
+      "type": "class",
+      "name": "Stamp",
+      "sections": [
+        {
+          "id": "465e0841dcbaee0b50f0929a1864a4b2f685ff22",
+          "type": "class",
+          "symbol": "Stamp",
+          "heading": "Stamp",
+          "since": "2.0 <beta> & \"rc\"",
+          "content": [
+            {
+              "type": "markdown",
+              "value": "A class whose version is not markup."
+            }
+          ],
+          "fields": [
+            {
+              "id": "3c5139c82b1f26ff010967ea0ad367c959863480",
+              "name": "Stamp.bare",
+              "display": "Stamp.bare",
+              "value": "1",
+              "content": [
+                {
+                  "type": "markdown",
+                  "value": "A field with a bare since."
+                }
+              ]
+            },
+            {
+              "id": "0ee772623e8c2749466c19d0bb7ef2347eee7fed",
+              "name": "Stamp.twice",
+              "display": "Stamp.twice",
+              "since": "1.0",
+              "value": "2",
+              "content": [
+                {
+                  "type": "markdown",
+                  "value": "A field whose since repeats; the first version is kept."
+                }
+              ]
+            }
+          ],
+          "functions": [
+            {
+              "id": "48f577d58befa0c8543c5ea400d9ff649e3918ae",
+              "name": "Stamp.fresh",
+              "display": "Stamp:fresh",
+              "since": "1.5",
+              "content": [
+                {
+                  "type": "markdown",
+                  "value": "A method that is new."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "c58e2be429badeaa76f4149842adff38959b18b2",
+          "type": "section",
+          "symbol": "Rows",
+          "heading": "Rows",
+          "compact": [
+            "fields",
+            "functions"
+          ],
+          "content": [
+            {
+              "type": "markdown",
+              "value": "A compact section, whose rows carry the since stamp and the deprecated marker."
+            }
+          ],
+          "fields": [
+            {
+              "id": "fd0b90ba1d6f940b9fd4c94e3d0386bbf95b4be9",
+              "name": "Stamp.row",
+              "display": "Stamp.row",
+              "since": "3.0",
+              "value": "3",
+              "content": [
+                {
+                  "type": "markdown",
+                  "value": "A compact field."
+                }
+              ]
+            }
+          ],
+          "functions": [
+            {
+              "id": "b26a0c6a1e5766cbd5295d72e24edb8efdd98b42",
+              "name": "Stamp.old",
+              "display": "Stamp:old",
+              "since": "3.1",
+              "deprecated": true,
+              "content": [
+                {
+                  "type": "admonition",
+                  "level": "deprecated",
+                  "title": "Deprecated",
+                  "content": []
+                },
+                {
+                  "type": "markdown",
+                  "value": "A compact method."
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "modules": [],
+  "manuals": [
+    {
+      "id": "b7439102313913fbb2fb05e93d457bf14ebd353b",
+      "type": "manual",
+      "name": "index",
+      "sections": [
+        {
+          "id": "2e90f8231f27d9e21892b3ac0d13c7a8bd28afe7",
+          "type": "section",
+          "symbol": "versions",
+          "heading": "Versions",
+          "since": "4.0",
+          "level": 1,
+          "content": [
+            {
+              "type": "markdown",
+              "value": "A manual section stamped with the version it appeared in."
+            }
+          ]
+        },
+        {
+          "id": "9beb8a22714317d15e2b1575fbc956b3730ca4e2",
+          "type": "section",
+          "symbol": "bare",
+          "heading": "Bare",
+          "level": 2,
+          "content": [
+            {
+              "type": "markdown",
+              "value": "A section whose since has no version."
+            }
+          ]
+        },
+        {
+          "id": "59a1b7b2f609aa164cc40d5ad8638358d077fb60",
+          "type": "section",
+          "symbol": "repeated",
+          "heading": "Repeated",
+          "since": "4.1",
+          "level": 2,
+          "content": [
+            {
+              "type": "markdown",
+              "value": "A section whose since repeats."
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

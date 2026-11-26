@@ -757,6 +757,9 @@ impl Renderer<'_> {
             // The heading is emitted raw -- it has been through the reference rewrite, so
             // a `@{ref}` in a heading lands as literal markdown.
             out.line(format_args!("<h{level} id=\"{symbol}\">{heading}"));
+            if let Some(since) = self.since(sec) {
+                out.push(&since);
+            }
             out.push(&self.permalink(&symbol));
             out.line(format_args!("</h{level}>"));
             let content = &self.parser.item(sec).content;

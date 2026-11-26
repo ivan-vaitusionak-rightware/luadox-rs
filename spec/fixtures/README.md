@@ -91,6 +91,7 @@ Two fixtures need more than that, and `../fixture_setup.py` holds the extra line
 | `types` | `TYPE_MAP` (`bool`, `int`, `float`, `double`, `void`), a resolved class name, an unresolved name, a C++ `::` name, a `\|` union, and a parameter with no `@tparam` — plus the two `types` diagnostics that only the luals run raises and the `untyped` one that every run raises once |
 | `within_order` | `@section`, `@within`, `@order last`, `@fullnames`, `@display`, `@meta`: which section a member lands in, the resulting order, and the `<td class="meta">` padding |
 | `luals_config` | the `[luals]` config: the injected-globals block and its position, `mixin_suffix`, and `mixin_doc_phrase` turning prose into extra `---@class` parents |
+| `since_rules` | `@since` everywhere it can be written: a version that needs html escaping, a bare tag and a repeated one (both `structure`, the first version kept), compact rows that carry the stamp after the deprecated marker, and a manual page whose sections are stamped by tags written under their headings |
 | `manual` | a manual page: `index` at the output root, `h1`–`h3` becoming sections and `h4` not, the symbol-from-heading rule and its duplicate suffix, a fence that contains a `#`, tags without a comment prefix, and that luals skips manuals entirely |
 
 ## Reading a fixture

@@ -1,0 +1,29 @@
+{
+  "allowed": [],
+  "diagnostics": [
+    {
+      "category": "structure",
+      "file": "since_rules.lua",
+      "line": 6,
+      "message": "@since requires a version, ignoring"
+    },
+    {
+      "category": "structure",
+      "file": "since_rules.lua",
+      "line": 11,
+      "message": "repeated @since (already 1.0), ignoring 1.1"
+    },
+    {
+      "category": "structure",
+      "file": "since_rules_manual.md",
+      "line": 9,
+      "message": "@since requires a version, ignoring"
+    },
+    {
+      "category": "structure",
+      "file": "since_rules_manual.md",
+      "line": 16,
+      "message": "repeated @since (already 4.1), ignoring 4.2"
+    }
+  ]
+}

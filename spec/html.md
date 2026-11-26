@@ -385,7 +385,8 @@ when the element has no `@since`. `{heading}` is:
 
 > `compact`: `<h2 class="section" id="Flags">Flags` followed by one blank line;
 > `class_basic`: `<h2 class="class" id="Widget">Class <code>Widget</code>` followed
-> directly by the permalink.
+> directly by the permalink; `since_rules`: `since 2.0 &lt;beta&gt; &amp; &quot;rc&quot;`
+> under `Class <code>Stamp</code>`.
 
 ### HT-6.1 Hierarchy and parents (classes only)
 
@@ -597,6 +598,7 @@ renderers is a bug.
 <div class="manual">
 {content}                                     <!-- the preamble, when the page has one -->
 <h{level} id="{symbol}">{heading}
+{since}                                       <!-- when the section has @since -->
 {permalink}
 </h{level}>
 {content}
@@ -605,8 +607,13 @@ renderers is a bug.
 ```
 
 `level` is the markdown heading level, 1–3; `h4` and deeper never become sections and are
-left inside the markdown. There is no `since` line here, so a manual heading is followed
-by exactly one line before the permalink, where a class heading is followed by two.
+left inside the markdown. A manual page's tags are read when its content is assembled,
+so a `@since` there stamps the section it is written under, by the same rule as a source
+element's: the first version is kept, and a bare or repeated tag is a `structure`
+diagnostic. `{since}` is the stamp of §6.
+
+> `since_rules`: `Versions` and `Repeated` carry `since 4.0` and `since 4.1`; `Bare` has no
+> stamp.
 
 `heading` is emitted **raw** — it has been through `refs_to_markdown`, so a `@{ref}` in a
 heading becomes a literal `[text](luadox:…)` in the HTML rather than a link. (*Unverified*

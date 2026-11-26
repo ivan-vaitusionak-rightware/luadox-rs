@@ -19,6 +19,7 @@ MANUALS = {
     'manual': [('index', 'manual.md')],
     'manual_pages': [('index', 'manual.md'), ('guide', 'manual_pages_guide.md')],
     'naming_edge': [('index', 'naming_edge_manual.md')],
+    'since_rules': [('index', 'since_rules_manual.md')],
 }
 
 # Fixtures that need a second source file, which lives under src/extra/ so that it is
