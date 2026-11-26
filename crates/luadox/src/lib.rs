@@ -4,12 +4,19 @@
 //!
 //! ```text
 //!   config  ->  lua (parse)  ->  parse (scan + register)  ->  prerender  ->  render
+//!                                \____ Parser { doc, resolution } ____/
 //! ```
+//!
+//! Scanning and prerendering fill in the `Doc` through the `Parser`, and `into_doc` hands
+//! it to the renderer read-only. What resolving cross references leaves behind -- the
+//! reports, the `@within` pages, each element's content as first resolved -- is the
+//! `Resolution` the renderer carries on.
 
 pub mod assets;
 pub mod config;
 pub mod content;
 pub mod diag;
+pub mod doc;
 pub mod ir;
 pub mod json;
 pub mod lua;
@@ -17,6 +24,7 @@ pub mod markdown;
 pub mod parse;
 pub mod prerender;
 pub mod render;
+pub mod resolve;
 pub mod settings;
 pub mod tags;
 pub mod util;
@@ -27,8 +35,11 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use crate::config::{Config, ConfigError};
-use crate::diag::Category;
+use crate::diag::{Category, Diagnostics};
+use crate::doc::Doc;
+use crate::ir::ItemId;
 use crate::parse::Parser;
+use crate::resolve::Resolution;
 use crate::settings::Settings;
 
 #[derive(Debug)]
@@ -219,7 +230,7 @@ pub fn run(options: &Options) -> Result<Outcome, Error> {
         let name = path.to_string_lossy().to_string();
         parser.parse_source(&name, &text);
     }
-    let pages = parser.settings.manual.clone();
+    let pages = parser.doc.settings.manual.clone();
     for (name, path) in pages {
         let text = read(Path::new(&path))?;
         parser.parse_manual(&name, &path, &text);
@@ -230,24 +241,43 @@ pub fn run(options: &Options) -> Result<Outcome, Error> {
     parser.validate_enums();
 
     let toprefs = prerender::process(&mut parser);
-    let document = match renderer {
+    let (resolution, output) = match renderer {
         Renderer::Html => {
-            let out = parser.settings.html_out_dir();
-            let written = write_html(&mut parser, &toprefs, &out)?;
-            if let Some(path) = &options.diagnostics_json {
-                write_diagnostics(&parser, path, options.diagnostics_root.as_deref())?;
-            }
-            return Ok(Outcome {
-                failed: parser.diagnostics.failed(),
-                summary: parser.diagnostics.summary(),
-                output: out.join(format!("{written} files")),
-            });
+            let search = parser.add_search_ref();
+            let (doc, mut resolution) = parser.into_doc();
+            let out = doc.settings.html_out_dir();
+            let written = write_html(&doc, &mut resolution, &toprefs, search, &out)?;
+            (resolution, out.join(format!("{written} files")))
         }
-        Renderer::Luals => render::luals::render(&mut parser, &toprefs)?,
-        Renderer::Json => render::json::render(&mut parser, &toprefs).write(),
+        Renderer::Luals => {
+            let (doc, mut resolution) = parser.into_doc();
+            let document = render::luals::render(&doc, &mut resolution, &toprefs)?;
+            (resolution, write_document(&doc, renderer, document)?)
+        }
+        Renderer::Json => {
+            let (doc, mut resolution) = parser.into_doc();
+            let document = render::json::render(&doc, &mut resolution, &toprefs).write();
+            (resolution, write_document(&doc, renderer, document)?)
+        }
     };
 
-    let out = parser.settings.out_path(renderer.extension());
+    if let Some(path) = &options.diagnostics_json {
+        write_diagnostics(
+            &resolution.diagnostics,
+            path,
+            options.diagnostics_root.as_deref(),
+        )?;
+    }
+    Ok(Outcome {
+        failed: resolution.diagnostics.failed(),
+        summary: resolution.diagnostics.summary(),
+        output,
+    })
+}
+
+/// Writes a json or LuaLS document where the configuration says, returning the path.
+fn write_document(doc: &Doc, renderer: Renderer, document: String) -> Result<PathBuf, Error> {
+    let out = doc.settings.out_path(renderer.extension());
     if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(Error::io(&dir))?;
     }
@@ -255,16 +285,7 @@ pub fn run(options: &Options) -> Result<Outcome, Error> {
     // same run writes CRLF and the recorded bytes become a function of the host; the
     // fixtures store LF and the comparison normalises. See spec/html.md section 11.
     std::fs::write(&out, document).map_err(Error::io(&out))?;
-
-    if let Some(path) = &options.diagnostics_json {
-        write_diagnostics(&parser, path, options.diagnostics_root.as_deref())?;
-    }
-
-    Ok(Outcome {
-        failed: parser.diagnostics.failed(),
-        summary: parser.diagnostics.summary(),
-        output: out,
-    })
+    Ok(out)
 }
 
 fn read(path: &Path) -> Result<String, Error> {
@@ -363,8 +384,10 @@ fn strip_verbatim(path: &Path) -> PathBuf {
 
 /// Renders and writes the whole site, returning how many files it wrote.
 fn write_html(
-    parser: &mut Parser,
-    toprefs: &[crate::ir::ItemId],
+    doc: &Doc,
+    resolution: &mut Resolution,
+    toprefs: &[ItemId],
+    search: ItemId,
     out: &Path,
 ) -> Result<usize, Error> {
     std::fs::create_dir_all(out).map_err(Error::io(&out))?;
@@ -373,9 +396,9 @@ fn write_html(
     // does not exist is reported and skipped, and the run continues -- but its tag is
     // still emitted on every page, which is why the shipped production docs carry a dangling
     // custom-styles-lua.css.
-    let (found, missing) = render::html::config_files(parser);
+    let (found, missing) = render::html::config_files(doc);
     for name in missing {
-        parser.diagnostics.add(
+        resolution.diagnostics.add(
             Category::Structure,
             format!("file \"{name}\" does not exist, skipping"),
             None,
@@ -388,7 +411,7 @@ fn write_html(
         }
     }
 
-    let pages = render::html::render(parser, toprefs)?;
+    let pages = render::html::render(doc, resolution, toprefs, search)?;
     write_pages(&pages, out)?;
     Ok(pages.len() + 1)
 }
@@ -430,7 +453,11 @@ fn write_pages(pages: &[render::html::Output], out: &Path) -> Result<(), Error> 
 /// Writes every diagnostic as JSON, so a run can be compared against another
 /// implementation's. Paths are relative to `root` with forward slashes, so the dump does
 /// not name the machine it was produced on.
-fn write_diagnostics(parser: &Parser, path: &Path, root: Option<&Path>) -> Result<(), Error> {
+fn write_diagnostics(
+    diagnostics: &Diagnostics,
+    path: &Path,
+    root: Option<&Path>,
+) -> Result<(), Error> {
     let base = root
         .map(Path::to_path_buf)
         .or_else(|| std::env::current_dir().ok())
@@ -438,7 +465,7 @@ fn write_diagnostics(parser: &Parser, path: &Path, root: Option<&Path>) -> Resul
     let base = std::fs::canonicalize(&base).unwrap_or(base);
 
     let mut records: Vec<(String, String, i64, String, Json)> = Vec::new();
-    for entry in parser.diagnostics.entries() {
+    for entry in diagnostics.entries() {
         let file = entry.file.as_ref().map(|f| relative(f, &base));
         let mut record = Json::obj();
         record.set("category", entry.category.as_str().into());
@@ -471,8 +498,7 @@ fn write_diagnostics(parser: &Parser, path: &Path, root: Option<&Path>) -> Resul
     payload.set(
         "allowed",
         Json::Arr(
-            parser
-                .diagnostics
+            diagnostics
                 .allowed()
                 .map(|c| Json::Str(c.as_str().to_string()))
                 .collect(),

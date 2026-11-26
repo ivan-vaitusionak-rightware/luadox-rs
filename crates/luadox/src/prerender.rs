@@ -8,26 +8,27 @@ use crate::content::{self, Parsed};
 use crate::diag::Category;
 use crate::ir::{AdmonitionLevel, Content, Fragment, ItemId, Kind, Member};
 use crate::markdown::RowContent;
-use crate::parse::{Context, Parser};
+use crate::parse::Parser;
+use crate::resolve::Context;
 
 /// Prepares every page for rendering and returns them in render order: classes, then
 /// manual pages, then modules, each group by symbol.
 pub fn process(parser: &mut Parser) -> Vec<ItemId> {
     let mut toprefs = Vec::new();
-    for topref in parser.topsyms.clone() {
-        match parser.item(topref).kind {
+    for topref in parser.doc.topsyms.clone() {
+        match parser.doc.item(topref).kind {
             Kind::Class | Kind::Module => classmod(parser, topref),
             Kind::Manual => manual(parser, topref),
             _ => {}
         }
-        if parser.item(topref).kind == Kind::Class {
+        if parser.doc.item(topref).kind == Kind::Class {
             // A parent that resolves to no documented class leaves the inheritance
             // incomplete; report it rather than dropping it silently.
-            for name in parser.item(topref).flags.inherits.clone() {
-                if !parser.refs.contains_key(&name) {
-                    let item = parser.item(topref);
+            for name in parser.doc.item(topref).flags.inherits.clone() {
+                if !parser.doc.refs.contains_key(&name) {
+                    let item = parser.doc.item(topref);
                     let (file, line) = (item.file.clone(), item.line);
-                    parser.diagnostics.add(
+                    parser.resolution.diagnostics.add(
                         Category::References,
                         format!("@inherits parent \"{name}\" could not be resolved"),
                         Some(&file),
@@ -39,7 +40,7 @@ pub fn process(parser: &mut Parser) -> Vec<ItemId> {
         toprefs.push(topref);
     }
     toprefs.sort_by_key(|id| {
-        let item = parser.item(*id);
+        let item = parser.doc.item(*id);
         (item.kind.as_str(), item.symbol.clone())
     });
     toprefs
@@ -54,37 +55,39 @@ fn classmod(parser: &mut Parser, topref: ItemId) {
         // A class or a module is its own first collection and is titled by its symbol.
         // Any other collection takes its heading from its first sentence, which is then
         // no longer part of its body.
-        let kind = parser.item(colref).kind;
+        let kind = parser.doc.item(colref).kind;
         let heading = if matches!(kind, Kind::Class | Kind::Module) {
-            parser.item(colref).symbol.clone()
+            parser.doc.item(colref).symbol.clone()
         } else {
-            let first = parser.take_first_sentence(&mut content, &at);
+            let first = parser
+                .resolution
+                .take_first_sentence(&parser.doc, &mut content, &at);
             let first = first.trim().to_string();
             if first.is_empty() {
-                parser.item(colref).name.clone()
+                parser.doc.item(colref).name.clone()
             } else {
                 first
             }
         };
-        let fullnames = parser.item(colref).flags.fullnames;
+        let fullnames = parser.doc.item(colref).flags.fullnames;
         {
-            let item = parser.item_mut(colref);
+            let item = parser.doc.item_mut(colref);
             item.heading = heading;
             item.content = content;
         }
         apply_deprecated(parser, colref);
-        parser.item_mut(topref).collections.push(colref);
+        parser.doc.item_mut(topref).collections.push(colref);
 
         let functions = parser.elements_in_collection(Kind::Function, colref);
         let fields = parser.elements_in_collection(Kind::Field, colref);
         has_content = has_content
-            || !parser.item(colref).content.is_empty()
+            || !parser.doc.item(colref).content.is_empty()
             || !functions.is_empty()
             || !fields.is_empty();
 
         for id in fields {
             let (parsed, _) = parse_block(parser, id);
-            let item = parser.item(id);
+            let item = parser.doc.item(id);
             let title = item.flags.display.clone().unwrap_or_else(|| {
                 if fullnames {
                     item.name.clone()
@@ -95,7 +98,7 @@ fn classmod(parser: &mut Parser, topref: ItemId) {
             let types = item.flags.types.clone().unwrap_or_default();
             let meta = item.flags.meta.clone();
             {
-                let item = parser.item_mut(id);
+                let item = parser.doc.item_mut(id);
                 item.title = title;
                 item.types = types;
                 item.meta = meta;
@@ -105,27 +108,28 @@ fn classmod(parser: &mut Parser, topref: ItemId) {
             fit_to_row(
                 parser,
                 id,
-                &parser.item(colref).flags.compact.clone(),
+                &parser.doc.item(colref).flags.compact.clone(),
                 Member::Fields,
             );
-            parser.item_mut(colref).fields.push(id);
+            parser.doc.item_mut(colref).fields.push(id);
         }
 
         for id in functions {
             let (parsed, at) = parse_block(parser, id);
-            let args = parser.item(id).args.clone();
+            let args = parser.doc.item(id).args.clone();
             let params = content::params_for(parser, id, &parsed, &args);
-            let title = parser.item(id).display.clone();
+            let title = parser.doc.item(id).display.clone();
             // A function's `@meta` is resolved here, against the function; a field's is
             // carried through as written, which is what the Python does.
             let meta = parser
+                .doc
                 .item(id)
                 .flags
                 .meta
                 .clone()
-                .map(|meta| parser.resolve_text(&meta, &at));
+                .map(|meta| parser.resolution.resolve_text(&parser.doc, &meta, &at));
             {
-                let item = parser.item_mut(id);
+                let item = parser.doc.item_mut(id);
                 item.title = title;
                 item.params = params;
                 item.returns = parsed.returns;
@@ -136,34 +140,34 @@ fn classmod(parser: &mut Parser, topref: ItemId) {
             fit_to_row(
                 parser,
                 id,
-                &parser.item(colref).flags.compact.clone(),
+                &parser.doc.item(colref).flags.compact.clone(),
                 Member::Functions,
             );
-            parser.item_mut(colref).functions.push(id);
+            parser.doc.item_mut(colref).functions.push(id);
         }
     }
-    parser.item_mut(topref).empty = !has_content;
+    parser.doc.item_mut(topref).empty = !has_content;
 }
 
 fn manual(parser: &mut Parser, topref: ItemId) {
-    if !parser.item(topref).raw_content.is_empty() {
+    if !parser.doc.item(topref).raw_content.is_empty() {
         let (parsed, at) = parse_block(parser, topref);
-        let heading = parser.item(topref).heading.clone();
-        let heading = parser.resolve_text(&heading, &at);
-        let item = parser.item_mut(topref);
+        let heading = parser.doc.item(topref).heading.clone();
+        let heading = parser.resolution.resolve_text(&parser.doc, &heading, &at);
+        let item = parser.doc.item_mut(topref);
         item.content = parsed.content;
         item.heading = heading;
     }
     for colref in parser.collections_for(topref) {
         let (parsed, at) = parse_block(parser, colref);
-        let heading = parser.item(colref).heading.clone();
-        let heading = parser.resolve_text(&heading, &at);
+        let heading = parser.doc.item(colref).heading.clone();
+        let heading = parser.resolution.resolve_text(&parser.doc, &heading, &at);
         {
-            let item = parser.item_mut(colref);
+            let item = parser.doc.item_mut(colref);
             item.heading = heading;
             item.content = parsed.content;
         }
-        parser.item_mut(topref).collections.push(colref);
+        parser.doc.item_mut(topref).collections.push(colref);
     }
 }
 
@@ -183,12 +187,12 @@ fn fit_to_row(parser: &mut Parser, id: ItemId, compact: &[Member], member: Membe
     if !compact.contains(&member) {
         return;
     }
-    match RowContent::try_from(&parser.item(id).content) {
-        Ok(row) => parser.item_mut(id).row = Some(row),
+    match RowContent::try_from(&parser.doc.item(id).content) {
+        Ok(row) => parser.doc.item_mut(id).row = Some(row),
         Err(too_big) => {
-            let item = parser.item(id);
+            let item = parser.doc.item(id);
             let (name, file, line) = (item.name.clone(), item.file.clone(), item.line);
-            parser.diagnostics.add(
+            parser.resolution.diagnostics.add(
                 Category::CompactBlockContent,
                 format!(
                     "{name} is in a compact collection, so its {too_big} renders inside a \
@@ -205,10 +209,10 @@ fn fit_to_row(parser: &mut Parser, id: ItemId, compact: &[Member], member: Membe
 /// context the block leaves behind -- the element with no line -- which is what a
 /// heading or a `@meta` read afterwards resolves against.
 fn parse_block(parser: &mut Parser, id: ItemId) -> (Parsed, Context) {
-    let at = parser.context(id);
-    let raw = std::mem::take(&mut parser.item_mut(id).raw_content);
+    let at = parser.doc.context(id);
+    let raw = std::mem::take(&mut parser.doc.item_mut(id).raw_content);
     let parsed = parser.parse_raw_content(&raw, &at);
-    parser.item_mut(id).raw_content = raw;
+    parser.doc.item_mut(id).raw_content = raw;
     (parsed, at.without_line())
 }
 
@@ -216,14 +220,14 @@ fn parse_block(parser: &mut Parser, id: ItemId) -> (Parsed, Context) {
 /// without knowing about the flag. The flag stays for renderers with a native
 /// representation of deprecation.
 fn apply_deprecated(parser: &mut Parser, id: ItemId) {
-    let Some(deprecated) = parser.item(id).flags.deprecated.clone() else {
+    let Some(deprecated) = parser.doc.item(id).flags.deprecated.clone() else {
         return;
     };
     let mut body = Content::default();
     if let Some(explanation) = deprecated.explanation {
         body.md().append(explanation);
     }
-    parser.item_mut(id).content.insert(
+    parser.doc.item_mut(id).content.insert(
         0,
         Fragment::Admonition {
             level: AdmonitionLevel::Deprecated,

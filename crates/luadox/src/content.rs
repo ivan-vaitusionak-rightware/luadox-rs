@@ -1,18 +1,17 @@
-//! Assembling a documentation block into content, and resolving its cross references.
+//! Assembling a documentation block into content.
 //!
-//! The Python defers reference resolution into a callback hung off every `Markdown`
-//! object, which runs the first time a renderer asks for the text -- so *when* a renderer
-//! asks decides *what* a name resolves to. That is real behaviour, not an accident: a
+//! Only `@see` and an admonition's title are resolved here. The rest of the markdown keeps
+//! its cross references pending until a renderer resolves them (see `resolve`): the Python
+//! defers them into a callback that runs the first time a renderer asks for the text, so a
 //! field's `@{Foo}` resolves relative to the collection it is rendered under, not to the
-//! field itself. Here the same rule is an explicit pass, with the context named at the
-//! call site instead of hidden in a closure.
+//! field itself.
 
-use std::borrow::Cow;
 use std::path::Path;
 
 use crate::diag::Category;
-use crate::ir::{AdmonitionLevel, Content, Fragment, ItemId, Markdown, Param, RawLine, Returned};
-use crate::parse::{Context, Parser, RefStyle};
+use crate::ir::{AdmonitionLevel, Content, Fragment, ItemId, Param, RawLine, Returned};
+use crate::parse::Parser;
+use crate::resolve::Context;
 use crate::tags::{self, Tag};
 use crate::util;
 
@@ -69,7 +68,7 @@ impl Parser {
                     let parsed = match tags::parse_plain(text) {
                         Ok(tags) => tags,
                         Err(err) => {
-                            self.diagnostics.add(
+                            self.resolution.diagnostics.add(
                                 Category::Structure,
                                 err.to_string(),
                                 ctx.file.as_deref(),
@@ -152,7 +151,7 @@ impl Parser {
                 let title = title
                     .map(str::to_string)
                     .unwrap_or_else(|| title_case(level.as_str()));
-                let title = self.resolve_text(&title, &ctx);
+                let title = self.resolution.resolve_text(&self.doc, &title, &ctx);
                 if let Some(content) = bodies.get_mut(parent) {
                     content.push(Fragment::Admonition {
                         level,
@@ -207,8 +206,8 @@ impl Parser {
                 // being assembled, by the same rule as a source element's.
                 Tag::Since(version) => {
                     let Some(id) = ctx.item else { continue };
-                    if let Err(refused) = self.item_mut(id).flags.stamp_since(version.clone()) {
-                        self.diagnostics.add(
+                    if let Err(refused) = self.doc.item_mut(id).flags.stamp_since(version.clone()) {
+                        self.resolution.diagnostics.add(
                             Category::Structure,
                             refused.to_string(),
                             ctx.file.as_deref(),
@@ -219,8 +218,8 @@ impl Parser {
                 Tag::See(names) => {
                     let mut refs = Vec::new();
                     for name in names.clone() {
-                        if let Some(found) = self.resolve_ref(&name, &ctx) {
-                            refs.push(self.see_ref(found));
+                        if let Some(found) = self.resolution.resolve_ref(&self.doc, &name, &ctx) {
+                            refs.push(self.doc.see_ref(found));
                         }
                     }
                     if let Some(content) = bodies.get_mut(parent) {
@@ -229,7 +228,7 @@ impl Parser {
                 }
                 other => {
                     let name = other.reported_name().to_string();
-                    self.diagnostics.add(
+                    self.resolution.diagnostics.add(
                         Category::Structure,
                         format!("unknown tag @{name} or missing arguments"),
                         ctx.file.as_deref(),
@@ -273,7 +272,7 @@ impl Parser {
     }
 
     fn read_snippet(&mut self, bodies: &mut [Content], parent: usize, snippet: &str, at: &Context) {
-        let dir = self.settings.snippet_path.clone();
+        let dir = self.doc.settings.snippet_path.clone();
         let problem = match dir {
             None => Some("no snippet_path configured".to_string()),
             Some(dir) => {
@@ -293,7 +292,7 @@ impl Parser {
             }
         };
         let Some(problem) = problem else { return };
-        self.diagnostics.add(
+        self.resolution.diagnostics.add(
             Category::Snippets,
             format!("cannot read snippet \"{snippet}\": {problem}"),
             at.file.as_deref(),
@@ -305,191 +304,20 @@ impl Parser {
             content.md().append(format!("MISSING SNIPPET: {snippet}"));
         }
     }
+}
 
-    // -- cross references in text ----------------------------------------------
-
-    /// Replaces `` `name` `` and `@{name}` with markdown links whose target is
-    /// `luadox:<id>`, which the renderer turns into a real href.
-    pub fn resolve_text(&mut self, text: &str, at: &Context) -> String {
-        let text = self.resolve_backtick_refs(text, at);
-        self.resolve_brace_refs(&text, at)
-    }
-
-    /// `` `name` `` -- a backtick, a name with neither space nor backtick in it, a
-    /// backtick. An opening backtick preceded by another is part of a code fence.
-    fn resolve_backtick_refs(&mut self, text: &str, at: &Context) -> String {
-        let chars: Vec<char> = text.chars().collect();
-        let mut out = String::with_capacity(text.len());
-        let mut i = 0usize;
-        while let Some(&c) = chars.get(i) {
-            let opens =
-                c == '`' && !matches!(i.checked_sub(1).and_then(|p| chars.get(p)), Some('`'));
-            if !opens {
-                out.push(c);
-                i += 1;
-                continue;
-            }
-            let mut j = i + 1;
-            let mut name = String::new();
-            while let Some(&c) = chars.get(j) {
-                if c == '`' || c == ' ' {
-                    break;
-                }
-                name.push(c);
-                j += 1;
-            }
-            if name.is_empty() || !matches!(chars.get(j), Some('`')) {
-                out.push(c);
-                i += 1;
-                continue;
-            }
-            match self.resolve_ref(&name, at) {
-                Some(found) => out.push_str(&self.ref_markdown(found, Some(&name), RefStyle::Code)),
-                None => {
-                    out.push('`');
-                    out.push_str(&name);
-                    out.push('`');
-                }
-            }
-            i = j + 1;
-        }
-        out
-    }
-
-    /// `@{name}` and `@{name|text}`, either optionally wrapped in backticks. The
-    /// backticks are consumed: the link carries the code styling itself.
-    fn resolve_brace_refs(&mut self, text: &str, at: &Context) -> String {
-        let chars: Vec<char> = text.chars().collect();
-        let mut out = String::with_capacity(text.len());
-        let mut i = 0usize;
-        while let Some(&here) = chars.get(i) {
-            let style = if here == '`' && matches!(chars.get(i + 1), Some('@')) {
-                RefStyle::Code
-            } else {
-                RefStyle::Plain
-            };
-            let sigil = match style {
-                RefStyle::Code => i + 1,
-                RefStyle::Plain => i,
-            };
-            if !(matches!(chars.get(sigil), Some('@')) && matches!(chars.get(sigil + 1), Some('{')))
-            {
-                out.push(here);
-                i += 1;
-                continue;
-            }
-            let mut j = sigil + 2;
-            let mut name = String::new();
-            while let Some(&c) = chars.get(j) {
-                if c == '}' || c == '|' {
-                    break;
-                }
-                name.push(c);
-                j += 1;
-            }
-            let mut label: Option<String> = None;
-            if matches!(chars.get(j), Some('|')) {
-                j += 1;
-                let mut text = String::new();
-                while let Some(&c) = chars.get(j) {
-                    if c == '}' {
-                        break;
-                    }
-                    text.push(c);
-                    j += 1;
-                }
-                label = Some(text);
-            }
-            if name.is_empty() || !matches!(chars.get(j), Some('}')) {
-                out.push(here);
-                i += 1;
-                continue;
-            }
-            j += 1;
-            if style == RefStyle::Code && matches!(chars.get(j), Some('`')) {
-                j += 1;
-            }
-            match self.resolve_ref(&name, at) {
-                Some(found) => out.push_str(&self.ref_markdown(found, label.as_deref(), style)),
-                None => {
-                    self.diagnostics.add(
-                        Category::References,
-                        format!("reference \"{name}\" could not be resolved"),
-                        at.file.as_deref(),
-                        at.line,
-                    );
-                    out.push_str(label.as_deref().unwrap_or(&name));
-                }
-            }
-            i = j;
-        }
-        out
-    }
-
-    /// Resolves every reference still pending in a content tree. This is the Python's
-    /// deferred `Markdown.get()` made into a pass.
-    pub fn resolve_content(&mut self, content: &mut Content, at: &Context) {
-        for index in 0..content.0.len() {
-            match content.0.get_mut(index) {
-                Some(Fragment::Markdown(md)) => {
-                    let Markdown::Pending(lines) = md else {
-                        continue;
-                    };
-                    let resolved = self.resolve_text(&lines.join("\n"), at);
-                    *md = Markdown::Resolved(resolved);
-                }
-                Some(Fragment::Admonition { .. }) => {
-                    let Some(Fragment::Admonition { content: body, .. }) = content.0.get_mut(index)
-                    else {
-                        continue;
-                    };
-                    let mut taken = std::mem::take(body);
-                    self.resolve_content(&mut taken, at);
-                    if let Some(Fragment::Admonition { content: body, .. }) =
-                        content.0.get_mut(index)
-                    {
-                        *body = taken;
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
-    /// The first sentence of already-resolved content, left where it is. Leading
-    /// fragments that are not markdown are stepped over, so a `@deprecated` box cannot
-    /// become an element's summary.
-    pub fn peek_first_sentence(&self, content: &Content) -> String {
-        let markdown = content.0.iter().find_map(|f| match f {
-            Fragment::Markdown(md) => Some(md),
-            _ => None,
-        });
-        let Some(md) = markdown else {
-            return String::new();
-        };
-        util::first_sentence(&md.get()).0.to_string()
-    }
-
-    /// The first sentence of a content tree, resolved and removed from it. A leading
-    /// fragment that is not markdown yields nothing, which is how a section that opens
-    /// with an admonition keeps its own name as its heading.
-    pub fn take_first_sentence(&mut self, content: &mut Content, at: &Context) -> String {
-        let resolved = match content.0.first() {
-            Some(Fragment::Markdown(Markdown::Resolved(text))) => Cow::Borrowed(text.as_str()),
-            Some(Fragment::Markdown(Markdown::Pending(lines))) => {
-                Cow::Owned(self.resolve_text(&lines.join("\n"), at))
-            }
-            _ => return String::new(),
-        };
-        let (first, rest) = util::first_sentence(&resolved);
-        let (first, rest) = (first.to_string(), rest.to_string());
-        if rest.is_empty() {
-            content.0.remove(0);
-        } else if let Some(slot) = content.0.first_mut() {
-            *slot = Fragment::Markdown(Markdown::Resolved(rest));
-        }
-        first
-    }
+/// The first sentence of already-resolved content, left where it is. Leading
+/// fragments that are not markdown are stepped over, so a `@deprecated` box cannot
+/// become an element's summary.
+pub fn peek_first_sentence(content: &Content) -> String {
+    let markdown = content.0.iter().find_map(|f| match f {
+        Fragment::Markdown(md) => Some(md),
+        _ => None,
+    });
+    let Some(md) = markdown else {
+        return String::new();
+    };
+    util::first_sentence(&md.get()).0.to_string()
 }
 
 /// A failure to read a file, worded and pathed the way Python's `OSError` prints one.
@@ -542,9 +370,9 @@ pub fn params_for(parser: &mut Parser, id: ItemId, parsed: &Parsed, args: &[Stri
                 });
                 // Reported whether or not any other parameter is documented: gating only
                 // partly documented functions would reward deleting the rest.
-                let item = parser.item(id);
+                let item = parser.doc.item(id);
                 let (name, file, line) = (item.name.clone(), item.file.clone(), item.line);
-                parser.diagnostics.add(
+                parser.resolution.diagnostics.add(
                     Category::Untyped,
                     format!("{name}() missing @tparam for \"{arg}\" parameter"),
                     Some(&file),
@@ -580,6 +408,7 @@ mod tests {
         crate::prerender::process(&mut parser);
 
         let Some(entry) = parser
+            .resolution
             .diagnostics
             .entries()
             .iter()

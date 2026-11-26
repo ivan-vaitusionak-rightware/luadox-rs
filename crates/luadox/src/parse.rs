@@ -7,33 +7,16 @@
 //! there a declaration on this line, and what does it say" is now answered by `lua`, from
 //! a parse tree, instead of by a regular expression over the raw text.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use crate::diag::{Category, Diagnostics};
-use crate::ir::{Flags, Item, ItemId, Items, Kind, Order, RawLine, RefId, SeeRef};
+use crate::doc::Doc;
+use crate::ir::{Flags, Item, ItemId, Kind, Order, RawLine};
 use crate::lua::{self, Placement, SourceFile};
+use crate::resolve::Resolution;
 use crate::settings::Settings;
 use crate::tags::{self, Tag};
 use crate::util;
-
-/// What a cross reference resolves against, and where a report about it points: the
-/// element whose scopes a name is looked up in, and the file and line being read. The
-/// Python keeps one on the parser and mutates it from everywhere; here every call that
-/// resolves is handed one, because the context *at that call* decides what a name means.
-#[derive(Debug, Default, Clone)]
-pub struct Context {
-    pub file: Option<String>,
-    pub line: Option<u32>,
-    pub item: Option<ItemId>,
-}
-
-impl Context {
-    /// The context once a block has been read: still the element, but no line, because
-    /// the Python's context keeps the line its end-of-block sentinel set.
-    pub fn without_line(self) -> Self {
-        Self { line: None, ..self }
-    }
-}
 
 /// A documentation block while it is being scanned: the comment lines seen so far and
 /// what their tags said, before anything says which element it documents.
@@ -94,28 +77,11 @@ struct Scanned<'a> {
     raw_content: &'a mut Vec<RawLine>,
 }
 
-/// How a cross reference's link text is set: as code, when the reference was written in
-/// backticks, or as plain text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RefStyle {
-    Plain,
-    Code,
-}
-
 pub struct Parser {
-    items: Items,
-    /// Fully qualified name -> element, including `@alias` names.
-    pub refs: HashMap<String, ItemId>,
-    /// Opaque id -> element, for a `@see` list and the LuaLS mixin phrase.
-    by_id: HashMap<RefId, ItemId>,
-    /// Top-level elements, in the order they were registered.
-    pub topsyms: Vec<ItemId>,
-    topsym_index: HashMap<String, ItemId>,
-    /// Top-level symbol -> its collections, in declaration order. A class or module is
-    /// its own first collection, which is what makes enumerating a page uniform.
-    pub collections: BTreeMap<String, Vec<ItemId>>,
-    /// Every registered element by kind, in registration order.
-    by_kind: HashMap<Kind, Vec<ItemId>>,
+    /// The registry being filled in.
+    pub doc: Doc,
+    /// Every report so far, and what resolving while prerendering has left behind.
+    pub resolution: Resolution,
     /// Elements `add_reference` has registered. An implicit module whose name conflicts
     /// never owns a top-level symbol, so every element of its file that nothing else
     /// anchors asks for it to be registered again; the second time is a report, not a
@@ -126,10 +92,6 @@ pub struct Parser {
     /// scope for a name long before that scope is itself registered.
     named: HashSet<ItemId>,
     topsymed: HashSet<ItemId>,
-    /// The page an element's `@within` target was traced to, once per element.
-    pub within_page: HashMap<ItemId, ItemId>,
-    pub diagnostics: Diagnostics,
-    pub settings: Settings,
     /// Modules discovered through `require()`, for a run that follows them.
     pub requires: Vec<String>,
     /// `@alias` names, bound once the block they were written in has become an element.
@@ -139,71 +101,20 @@ pub struct Parser {
 impl Parser {
     pub fn new(settings: Settings) -> Self {
         Self {
-            items: Items::default(),
-            refs: HashMap::new(),
-            by_id: HashMap::new(),
-            topsyms: Vec::new(),
-            topsym_index: HashMap::new(),
-            collections: BTreeMap::new(),
-            by_kind: HashMap::new(),
+            resolution: Resolution::new(Diagnostics::allowing(settings.allow_incomplete.clone())),
+            doc: Doc::new(settings),
             registered: HashSet::new(),
             named: HashSet::new(),
             topsymed: HashSet::new(),
-            within_page: HashMap::new(),
-            diagnostics: Diagnostics::allowing(settings.allow_incomplete.clone()),
-            settings,
             requires: Vec::new(),
             aliases: Vec::new(),
         }
     }
 
-    // -- arena ------------------------------------------------------------------
-
-    fn push(&mut self, item: Item) -> ItemId {
-        self.items.push(item)
-    }
-
-    pub fn item(&self, id: ItemId) -> &Item {
-        self.items.get(id)
-    }
-
-    pub fn item_mut(&mut self, id: ItemId) -> &mut Item {
-        self.items.get_mut(id)
-    }
-
-    /// Resolving against an element, reported at its declaration: the context the
-    /// Python's `ctx.update(ref=...)` sets.
-    pub fn context(&self, id: ItemId) -> Context {
-        let item = self.item(id);
-        Context {
-            file: Some(item.file.clone()),
-            line: item.line,
-            item: Some(id),
-        }
-    }
-
-    pub fn of_kind(&self, kind: Kind) -> &[ItemId] {
-        self.by_kind.get(&kind).map(Vec::as_slice).unwrap_or(&[])
-    }
-
-    /// The page an element belongs to, honouring neither `@within` nor `@order`.
-    pub fn topref(&self, id: ItemId) -> ItemId {
-        let item = self.item(id);
-        if item.scopes.is_empty() {
-            return id;
-        }
-        self.topsym_index.get(&item.topsym).copied().unwrap_or(id)
-    }
-
-    pub fn topsym_item(&self, name: &str) -> Option<ItemId> {
-        self.topsym_index.get(name).copied()
-    }
-
-    fn collections_of(&self, topsym: &str) -> &[ItemId] {
-        self.collections
-            .get(topsym)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+    /// Ends parsing: the registry, read-only from here on, and the resolution state the
+    /// run's renderer carries on with.
+    pub fn into_doc(self) -> (Doc, Resolution) {
+        (self.doc, self.resolution)
     }
 
     // -- registration -----------------------------------------------------------
@@ -214,8 +125,8 @@ impl Parser {
     /// page yet, the module is registered first so the element has somewhere to live.
     fn add_reference(&mut self, id: ItemId, modref: Option<ItemId>) {
         if self.registered.contains(&id) {
-            let (name, file, line) = self.locate(id);
-            self.diagnostics.add(
+            let (name, file, line) = self.doc.locate(id);
+            self.resolution.diagnostics.add(
                 Category::Conflicts,
                 format!("reference \"{name}\" with the same name already exists"),
                 Some(&file),
@@ -226,23 +137,23 @@ impl Parser {
 
         // A field documented inside a method is written `self.x`; the prefix is the
         // method's receiver, not part of the name.
-        if matches!(self.item(id).kind, Kind::Field | Kind::Function) {
-            if let Some(rest) = self.item(id).symbol.strip_prefix("self.") {
+        if matches!(self.doc.item(id).kind, Kind::Field | Kind::Function) {
+            if let Some(rest) = self.doc.item(id).symbol.strip_prefix("self.") {
                 let rest = rest.to_string();
-                self.item_mut(id).symbol = rest;
+                self.doc.item_mut(id).symbol = rest;
             }
         }
 
         self.ensure_name(id);
         self.ensure_topsym(id);
 
-        let kind = self.item(id).kind;
+        let kind = self.doc.item(id).kind;
         if kind.is_top() {
-            let name = self.item(id).name.clone();
-            match self.topsym_index.entry(name.clone()) {
+            let name = self.doc.item(id).name.clone();
+            match self.doc.topsym_index.entry(name.clone()) {
                 std::collections::hash_map::Entry::Occupied(_) => {
-                    let (_, file, line) = self.locate(id);
-                    self.diagnostics.add(
+                    let (_, file, line) = self.doc.locate(id);
+                    self.resolution.diagnostics.add(
                         Category::Conflicts,
                         format!("{name} conflicts with another class or module"),
                         Some(&file),
@@ -251,13 +162,13 @@ impl Parser {
                 }
                 std::collections::hash_map::Entry::Vacant(slot) => {
                     slot.insert(id);
-                    self.topsyms.push(id);
+                    self.doc.topsyms.push(id);
                 }
             }
         } else {
-            let anchored = self.item(id).scopes.clone().into_iter().rev().any(|s| {
+            let anchored = self.doc.item(id).scopes.clone().into_iter().rev().any(|s| {
                 self.ensure_name(s);
-                self.topsym_index.contains_key(&self.item(s).name)
+                self.doc.topsym_index.contains_key(&self.doc.item(s).name)
             });
             if !anchored {
                 if let Some(modref) = modref {
@@ -267,25 +178,26 @@ impl Parser {
         }
 
         if kind.is_collection() && kind != Kind::Manual {
-            let topsym = self.item(id).topsym.clone();
-            let symbol = self.item(id).symbol.clone();
+            let topsym = self.doc.item(id).topsym.clone();
+            let symbol = self.doc.item(id).symbol.clone();
             let exists = self
+                .doc
                 .collections_of(&topsym)
                 .iter()
-                .any(|c| self.item(*c).symbol == symbol);
+                .any(|c| self.doc.item(*c).symbol == symbol);
             if !exists {
-                self.collections.entry(topsym).or_default().push(id);
+                self.doc.collections.entry(topsym).or_default().push(id);
             }
         }
 
-        self.by_kind.entry(kind).or_default().push(id);
+        self.doc.by_kind.entry(kind).or_default().push(id);
         self.registered.insert(id);
 
-        let name = self.item(id).name.clone();
-        match self.refs.get(&name).copied() {
+        let name = self.doc.item(id).name.clone();
+        match self.doc.refs.get(&name).copied() {
             Some(existing) => self.report_name_conflict(id, existing, &name),
             None => {
-                self.refs.insert(name, id);
+                self.doc.refs.insert(name, id);
             }
         }
     }
@@ -293,35 +205,32 @@ impl Parser {
     /// A name that is already taken is a conflict unless both are sections, which are not
     /// qualified by their page and so may repeat across pages.
     fn report_name_conflict(&mut self, id: ItemId, existing: ItemId, name: &str) {
-        let topsym = self.item(id).topsym.clone();
+        let topsym = self.doc.item(id).topsym.clone();
         let mut conflict = self
+            .doc
             .collections_of(&topsym)
             .iter()
             .copied()
-            .find(|c| *c != id && self.item(*c).name == name);
-        if conflict.is_none() && self.item(id).kind != Kind::Section {
+            .find(|c| *c != id && self.doc.item(*c).name == name);
+        if conflict.is_none() && self.doc.item(id).kind != Kind::Section {
             conflict = Some(existing);
         }
         let Some(conflict) = conflict.filter(|c| *c != id) else {
             return;
         };
-        let other = self.item(conflict);
+        let other = self.doc.item(conflict);
         let message = format!(
             "{} \"{}\" conflicts with {} name at {}:{}",
-            self.item(id).kind.as_str(),
+            self.doc.item(id).kind.as_str(),
             name,
             other.kind.as_str(),
             other.file,
             other.line.map(|l| l.to_string()).unwrap_or_default()
         );
-        let (_, file, line) = self.locate(id);
-        self.diagnostics
+        let (_, file, line) = self.doc.locate(id);
+        self.resolution
+            .diagnostics
             .add(Category::Conflicts, message, Some(&file), line);
-    }
-
-    fn locate(&self, id: ItemId) -> (String, String, Option<u32>) {
-        let item = self.item(id);
-        (item.name.clone(), item.file.clone(), item.line)
     }
 
     // -- derived names ----------------------------------------------------------
@@ -329,25 +238,30 @@ impl Parser {
     /// Applies `@rename` to the symbol, keeping the original so a bare new name can be
     /// re-qualified under the old one's scope.
     fn apply_rename(&mut self, id: ItemId) {
-        let item = self.item(id);
+        let item = self.doc.item(id);
         if item.original_symbol.is_none() {
             let symbol = item.symbol.clone();
-            self.item_mut(id).original_symbol = Some(symbol);
+            self.doc.item_mut(id).original_symbol = Some(symbol);
         }
-        let Some(rename) = self.item(id).flags.rename.clone() else {
+        let Some(rename) = self.doc.item(id).flags.rename.clone() else {
             return;
         };
         if rename.contains('.') {
-            self.item_mut(id).symbol = rename;
+            self.doc.item_mut(id).symbol = rename;
             return;
         }
-        let original = self.item(id).original_symbol.clone().unwrap_or_default();
+        let original = self
+            .doc
+            .item(id)
+            .original_symbol
+            .clone()
+            .unwrap_or_default();
         // Everything up to and including the last `.` or `:` of the original name.
         let head = match original.rfind(['.', ':']) {
             Some(i) => original.get(..=i).unwrap_or("").to_string(),
             None => String::new(),
         };
-        self.item_mut(id).symbol = head + &rename;
+        self.doc.item_mut(id).symbol = head + &rename;
     }
 
     /// Derives `name` and `display` once, the way the Python's cached property does.
@@ -356,14 +270,14 @@ impl Parser {
             return;
         }
         self.apply_rename(id);
-        match self.item(id).kind {
+        match self.doc.item(id).kind {
             Kind::Field | Kind::Function => self.derive_member_name(id),
             Kind::Section => self.derive_section_name(id),
             _ => {
-                let item = self.item(id);
+                let item = self.doc.item(id);
                 let name = item.symbol.clone();
                 let display = item.flags.display.clone().unwrap_or_else(|| name.clone());
-                let item = self.item_mut(id);
+                let item = self.doc.item_mut(id);
                 item.name = name;
                 item.display = display;
             }
@@ -373,58 +287,60 @@ impl Parser {
     /// A section is qualified by its manual page, if it is on one. `@section`s are not
     /// qualified at all, so cross-page uniqueness is the source's to arrange.
     fn derive_section_name(&mut self, id: ItemId) {
-        if let Some(scope) = self.item(id).scope() {
+        if let Some(scope) = self.doc.item(id).scope() {
             self.ensure_name(scope);
         }
         let scope_is_manual = self
+            .doc
             .item(id)
             .scope()
-            .is_some_and(|s| self.item(s).kind == Kind::Manual);
-        let item = self.item(id);
+            .is_some_and(|s| self.doc.item(s).kind == Kind::Manual);
+        let item = self.doc.item(id);
         let symbol = item.symbol.clone();
         let display = item.flags.display.clone().unwrap_or_else(|| symbol.clone());
         let name = if scope_is_manual {
             let scope_symbol = item
                 .scope()
-                .map(|s| self.item(s).symbol.clone())
+                .map(|s| self.doc.item(s).symbol.clone())
                 .unwrap_or_default();
             format!("{scope_symbol}.{symbol}")
         } else {
             symbol
         };
-        let item = self.item_mut(id);
+        let item = self.doc.item_mut(id);
         item.name = name;
         item.display = display;
     }
 
     /// Qualifies a field or a function relative to what contains it.
     fn derive_member_name(&mut self, id: ItemId) {
-        let scope = self.item(id).scope();
+        let scope = self.doc.item(id).scope();
         if let Some(scope) = scope {
             self.ensure_name(scope);
         }
-        let scope_is_class = scope.is_some_and(|s| self.item(s).kind == Kind::Class);
+        let scope_is_class = scope.is_some_and(|s| self.doc.item(s).kind == Kind::Class);
 
         // A field under a class's `static` table is a metaclass static, and `static` is
         // not part of its name.
-        if scope_is_class && self.item(id).symbol.contains(".static.") {
-            let stripped = self.item(id).symbol.replace(".static", "");
-            self.item_mut(id).symbol = stripped;
+        if scope_is_class && self.doc.item(id).symbol.contains(".static.") {
+            let stripped = self.doc.item(id).symbol.replace(".static", "");
+            self.doc.item_mut(id).symbol = stripped;
         }
 
-        let mut display = self.item(id).flags.display.clone();
-        let mut name = self.item(id).symbol.clone();
+        let mut display = self.doc.item(id).flags.display.clone();
+        let mut name = self.doc.item(id).symbol.clone();
 
         // An explicit `@scope`, or the one the containing collection declares, moves the
         // element under a different qualifier entirely.
-        let scope_tag = self.item(id).flags.scope.clone().or_else(|| {
-            self.item(id)
+        let scope_tag = self.doc.item(id).flags.scope.clone().or_else(|| {
+            self.doc
+                .item(id)
                 .collection
-                .and_then(|c| self.item(c).flags.scope.clone())
+                .and_then(|c| self.doc.item(c).flags.scope.clone())
         });
 
         if let Some(scope_tag) = scope_tag {
-            let symbol = self.item(id).symbol.clone();
+            let symbol = self.doc.item(id).symbol.clone();
             let tail = symbol
                 .rsplit(['.', ':'])
                 .next()
@@ -436,7 +352,7 @@ impl Parser {
                 let delim = if symbol.contains(':') { ':' } else { '.' };
                 format!("{scope_tag}{delim}{tail}")
             };
-            self.item_mut(id).symbol = requalified.clone();
+            self.doc.item_mut(id).symbol = requalified.clone();
             name = requalified.clone();
             display = display.or(Some(requalified));
         } else if !name.contains('.') && !name.contains(':') {
@@ -444,14 +360,14 @@ impl Parser {
             // written `Class:method` is scoped by its colon: re-qualifying it would
             // produce `Class.Class.method`, which no cross reference can target.
             let scope_symbol = scope
-                .map(|s| self.item(s).symbol.clone())
+                .map(|s| self.doc.item(s).symbol.clone())
                 .unwrap_or_default();
             name = format!("{scope_symbol}.{name}");
             display = display.or(Some(name.clone()));
         }
 
-        let symbol = self.item(id).symbol.clone();
-        let item = self.item_mut(id);
+        let symbol = self.doc.item(id).symbol.clone();
+        let item = self.doc.item_mut(id);
         item.name = name.replace(':', ".");
         item.display = display.unwrap_or(symbol);
     }
@@ -463,27 +379,28 @@ impl Parser {
             return;
         }
         self.ensure_name(id);
-        if self.item(id).kind.is_top() {
-            let name = self.item(id).name.clone();
-            self.item_mut(id).topsym = name;
+        if self.doc.item(id).kind.is_top() {
+            let name = self.doc.item(id).name.clone();
+            self.doc.item_mut(id).topsym = name;
             return;
         }
         let found = self
+            .doc
             .item(id)
             .scopes
             .clone()
             .into_iter()
             .rev()
-            .find(|s| self.item(*s).kind.is_top())
+            .find(|s| self.doc.item(*s).kind.is_top())
             .map(|s| {
                 self.ensure_name(s);
-                self.item(s).name.clone()
+                self.doc.item(s).name.clone()
             });
         match found {
-            Some(name) => self.item_mut(id).topsym = name,
+            Some(name) => self.doc.item_mut(id).topsym = name,
             None => {
-                let (name, file, line) = self.locate(id);
-                self.diagnostics.add(
+                let (name, file, line) = self.doc.locate(id);
+                self.resolution.diagnostics.add(
                     Category::Conflicts,
                     format!("could not determine which class or module {name} belongs to"),
                     Some(&file),
@@ -498,19 +415,23 @@ impl Parser {
     /// Deferred to one pass because the id names the *page* an element is on, and a page
     /// is only certainly registered once every file has been read.
     pub fn assign_ids(&mut self) {
-        let mut registered: Vec<ItemId> = self.by_kind.values().flatten().copied().collect();
+        let mut registered: Vec<ItemId> = self.doc.by_kind.values().flatten().copied().collect();
         registered.sort_unstable();
         for id in registered {
-            let topref = self.topref(id);
-            let item = self.item(id);
-            let hash = util::ref_id(self.item(topref).kind.as_str(), &item.topsym, &item.name);
-            self.item_mut(id).id = hash.clone();
+            let topref = self.doc.topref(id);
+            let item = self.doc.item(id);
+            let hash = util::ref_id(
+                self.doc.item(topref).kind.as_str(),
+                &item.topsym,
+                &item.name,
+            );
+            self.doc.item_mut(id).id = hash.clone();
             // Only an element that owns its own name is reachable by id. One whose name
             // was already taken lost that registration and is absent from this map too,
             // so a `@see` pointing at it falls back to the raw id -- which is what the
             // Python does, for the same reason.
-            if self.refs.get(&self.item(id).name) == Some(&id) {
-                self.by_id.entry(hash).or_insert(id);
+            if self.doc.refs.get(&self.doc.item(id).name) == Some(&id) {
+                self.doc.by_id.entry(hash).or_insert(id);
             }
         }
     }
@@ -524,46 +445,10 @@ impl Parser {
     pub fn add_search_ref(&mut self) -> ItemId {
         let mut item = Item::new(Kind::Pseudo, "search.html", None, "--search");
         item.flags.display = Some("Search".to_string());
-        let id = self.push(item);
+        let id = self.doc.push(item);
         self.ensure_name(id);
         self.ensure_topsym(id);
         id
-    }
-
-    /// Resolves an element's content in place.
-    pub fn resolve_item_content(&mut self, id: ItemId, at: &Context) {
-        let mut content = std::mem::take(&mut self.item_mut(id).content);
-        self.resolve_content(&mut content, at);
-        self.item_mut(id).content = content;
-    }
-
-    /// The compact display name of an element: its `@display`, or its symbol with the
-    /// page's own name stripped off the front.
-    pub fn display_compact(&self, id: ItemId) -> String {
-        let item = self.item(id);
-        if let Some(display) = &item.flags.display {
-            return display.clone();
-        }
-        match item.symbol.strip_prefix(&item.topsym) {
-            Some(rest) => rest.trim_start_matches([':', '.']).to_string(),
-            None => item.symbol.clone(),
-        }
-    }
-
-    /// The element an opaque id names, for a `luadox:` link target or a mixin phrase.
-    pub fn item_by_id(&self, id: &RefId) -> Option<ItemId> {
-        self.by_id.get(id).copied()
-    }
-
-    /// What a `@see` entry that resolved to `found` reaches by id. Two elements can share
-    /// an id, and the first registered owns it, so this may be another element than
-    /// `found` -- or none, when `found` lost its name to a conflict.
-    pub fn see_ref(&self, found: ItemId) -> SeeRef {
-        let id = self.item(found).id.clone();
-        match self.by_id.get(&id) {
-            Some(reached) => SeeRef::Item(*reached),
-            None => SeeRef::Unreachable(id),
-        }
     }
 
     // -- scanning ---------------------------------------------------------------
@@ -572,7 +457,7 @@ impl Parser {
     pub fn parse_source(&mut self, path: &str, source: &str) {
         let file = lua::parse(path, source);
         for (line, what) in &file.errors {
-            self.diagnostics.add(
+            self.resolution.diagnostics.add(
                 Category::Structure,
                 format!("could not parse: {what}"),
                 Some(path),
@@ -583,7 +468,7 @@ impl Parser {
         let modname = module_name_for(path);
         let mut modref_item = Item::new(Kind::Module, path, Some(1), &modname);
         modref_item.implicit = true;
-        let modref = self.push(modref_item);
+        let modref = self.doc.push(modref_item);
 
         let mut scopes: Vec<ItemId> = vec![modref];
         let mut collection = modref;
@@ -625,8 +510,9 @@ impl Parser {
                 table_level += code.matches('{').count() as i32;
                 table_level -= code.matches('}').count() as i32;
                 while scopes.last().is_some_and(|s| {
-                    self.item(*s).kind.is_table()
+                    self.doc.item(*s).kind.is_table()
                         && self
+                            .doc
                             .item(*s)
                             .brace_depth
                             .is_some_and(|depth| table_level <= depth)
@@ -670,7 +556,7 @@ impl Parser {
     /// to the new element. This is the one way a documentation block becomes an `Item`.
     fn enter(&mut self, mut block: Block, kind: Kind, symbol: &str, path: &str, n: u32) -> ItemId {
         let aliases = std::mem::take(&mut block.aliases);
-        let id = self.push(block.declare(kind, symbol, path, n));
+        let id = self.doc.push(block.declare(kind, symbol, path, n));
         self.aliases
             .extend(aliases.into_iter().map(|name| (name, id)));
         id
@@ -683,7 +569,7 @@ impl Parser {
             Current::Declared(id) => self.add_reference(id, modref),
             Current::Block(block) => {
                 if block.said_something() {
-                    self.diagnostics.add(
+                    self.resolution.diagnostics.add(
                         Category::Structure,
                         "comment block is not connected with any section, ignoring",
                         Some(path),
@@ -706,13 +592,13 @@ impl Parser {
     ) -> Current {
         let scope_is_module = scopes
             .last()
-            .is_some_and(|s| self.item(*s).kind == Kind::Module);
+            .is_some_and(|s| self.doc.item(*s).kind == Kind::Module);
         if let Some(scope) = scopes.last() {
             self.ensure_name(*scope);
         }
         let scope_name = scopes
             .last()
-            .map(|s| self.item(*s).name.clone())
+            .map(|s| self.doc.item(*s).name.clone())
             .unwrap_or_default();
 
         // The Python tries a field first and a function second, and skips a field whose
@@ -733,9 +619,9 @@ impl Parser {
             // A collection tag already typed the block, and its declaration should have
             // ended it; the code line re-types the element in place, as the Python does.
             Current::Declared(id) => {
-                let (name, _, _) = self.locate(id);
-                let kind_name = self.item(id).kind.as_str();
-                self.diagnostics.add(
+                let (name, _, _) = self.doc.locate(id);
+                let kind_name = self.doc.item(id).kind.as_str();
+                self.resolution.diagnostics.add(
                     Category::Structure,
                     format!(
                         "{} defined before {} {} has terminated; separate with a blank line",
@@ -743,10 +629,10 @@ impl Parser {
                         kind_name,
                         name
                     ),
-                    Some(&self.item(id).file.clone()),
-                    self.item(id).line,
+                    Some(&self.doc.item(id).file.clone()),
+                    self.doc.item(id).line,
                 );
-                let item = self.item_mut(id);
+                let item = self.doc.item_mut(id);
                 item.kind = kind;
                 item.file = path.to_string();
                 item.line = Some(n);
@@ -754,7 +640,7 @@ impl Parser {
                 id
             }
         };
-        let item = self.item_mut(id);
+        let item = self.doc.item_mut(id);
         item.scopes = scopes.to_vec();
         item.collection = Some(collection);
         item.args = args;
@@ -786,8 +672,8 @@ impl Parser {
         let Some(member_scope) = scopes.last().copied() else {
             return;
         };
-        let in_enum = self.item(member_scope).kind == Kind::Enum;
-        let in_section = self.item(collection).kind == Kind::Section;
+        let in_enum = self.doc.item(member_scope).kind == Kind::Enum;
+        let in_section = self.doc.item(collection).kind == Kind::Section;
         if !in_enum && !in_section {
             return;
         }
@@ -799,7 +685,7 @@ impl Parser {
         // A section stays open to the end of the file, so a member is an assignment
         // written `<collection>.<name>` at the top level of the file: not a local, and not
         // code in a function body or any other block.
-        let qualified = name.starts_with(&format!("{}.", self.item(member_scope).name));
+        let qualified = name.starts_with(&format!("{}.", self.doc.item(member_scope).name));
         let top_level = decl.placement == Placement::TopLevel;
         // A `__`-prefixed name is a metamethod or internal by Lua convention.
         let internal = name
@@ -814,10 +700,10 @@ impl Parser {
         item.scopes = scopes.to_vec();
         item.collection = Some(collection);
         item.value = decl.value.clone();
-        let id = self.push(item);
+        let id = self.doc.push(item);
         self.add_reference(id, Some(modref));
         if in_section {
-            self.diagnostics.add(
+            self.resolution.diagnostics.add(
                 Category::UndocumentedSectionMembers,
                 format!("{name} has no doc comment"),
                 Some(path),
@@ -836,7 +722,7 @@ impl Parser {
                 raw_content: &mut block.raw_content,
             },
             Current::Declared(id) => {
-                let item = self.item_mut(*id);
+                let item = self.doc.item_mut(*id);
                 Scanned {
                     flags: &mut item.flags,
                     within: &mut item.within,
@@ -872,8 +758,12 @@ impl Parser {
         let parsed = match tags::parse_comment(line) {
             Ok(tags) => tags,
             Err(err) => {
-                self.diagnostics
-                    .add(Category::Structure, err.to_string(), Some(path), Some(n));
+                self.resolution.diagnostics.add(
+                    Category::Structure,
+                    err.to_string(),
+                    Some(path),
+                    Some(n),
+                );
                 Vec::new()
             }
         };
@@ -891,7 +781,7 @@ impl Parser {
                 if kind == Kind::Class
                     && scopes
                         .last()
-                        .is_some_and(|s| self.item(*s).kind == Kind::Class)
+                        .is_some_and(|s| self.doc.item(*s).kind == Kind::Class)
                 {
                     scopes.pop();
                 }
@@ -903,15 +793,15 @@ impl Parser {
                     // content on S. The first element stays unregistered unless a scope
                     // chain reaches it, which is what the Python does too.
                     Current::Declared(declared) => {
-                        let mut item = self.item(declared).clone();
+                        let mut item = self.doc.item(declared).clone();
                         item.kind = kind;
                         item.line = Some(n);
                         item.symbol = name.to_string();
-                        self.push(item)
+                        self.doc.push(item)
                     }
                 };
                 block = Current::Declared(id);
-                let item = self.item_mut(id);
+                let item = self.doc.item_mut(id);
                 item.brace_depth = Some(table_level);
                 item.scopes = scopes.clone();
                 item.collection = Some(*collection);
@@ -947,7 +837,7 @@ impl Parser {
                         text: desc,
                         tags: Vec::new(),
                     });
-                    let field = self.push(item);
+                    let field = self.doc.push(item);
                     let modref = scopes.first().copied();
                     self.add_reference(field, modref);
                 }
@@ -966,7 +856,7 @@ impl Parser {
                 Tag::Meta(value) => self.scanned(&mut block).flags.meta = Some(value),
                 Tag::Since(version) => {
                     if let Err(refused) = self.scanned(&mut block).flags.stamp_since(version) {
-                        self.diagnostics.add(
+                        self.resolution.diagnostics.add(
                             Category::Structure,
                             refused.to_string(),
                             Some(path),
@@ -991,7 +881,7 @@ impl Parser {
                 Tag::Display(name) => self.scanned(&mut block).flags.display = Some(name),
                 Tag::Type(types) => self.scanned(&mut block).flags.types = Some(types),
                 Tag::Order(order) => self.scanned(&mut block).flags.order = Some(order),
-                Tag::Unrecognized(name) => self.diagnostics.add(
+                Tag::Unrecognized(name) => self.resolution.diagnostics.add(
                     Category::Structure,
                     format!("unrecognized tag @{name}, ignoring"),
                     Some(path),
@@ -1030,17 +920,17 @@ impl Parser {
         let Some(scope) = scopes.last().copied() else {
             return;
         };
-        if self.item(scope).kind != Kind::Enum {
+        if self.doc.item(scope).kind != Kind::Enum {
             return;
         }
         self.ensure_name(scope);
         let nested = if kind == Kind::Enum { "enum" } else { "table" };
-        self.diagnostics.add(
+        self.resolution.diagnostics.add(
             Category::Structure,
             format!(
                 "@enum {} cannot contain a nested {nested} ({name}); enum members must be \
                  integer constants",
-                self.item(scope).name
+                self.doc.item(scope).name
             ),
             Some(path),
             Some(n),
@@ -1053,7 +943,7 @@ impl Parser {
     /// cross reference can target.
     pub fn parse_manual(&mut self, name: &str, path: &str, content: &str) {
         let top = Item::new(Kind::Manual, path, Some(1), name);
-        let top = self.push(top);
+        let top = self.doc.push(top);
         self.add_reference(top, None);
 
         // Markdown headings need not be unique, so a repeated one gets a numeric suffix.
@@ -1067,7 +957,7 @@ impl Parser {
             if let Some((level, text)) = heading {
                 if level <= 3 {
                     if current == top {
-                        self.item_mut(top).heading = text.to_string();
+                        self.doc.item_mut(top).heading = text.to_string();
                     }
                     let mut symbol = slugify(text);
                     let count = seen.entry(symbol.clone()).or_insert(0);
@@ -1080,16 +970,19 @@ impl Parser {
                     section.scopes = vec![top];
                     section.heading = text.to_string();
                     section.heading_level = u8::try_from(level).ok();
-                    let id = self.push(section);
+                    let id = self.doc.push(section);
                     self.add_reference(id, None);
                     current = id;
                     continue;
                 }
             }
-            self.item_mut(current).raw_content.push(RawLine::Manual {
-                line: n,
-                text: line.to_string(),
-            });
+            self.doc
+                .item_mut(current)
+                .raw_content
+                .push(RawLine::Manual {
+                    line: n,
+                    text: line.to_string(),
+                });
         }
     }
 
@@ -1102,12 +995,12 @@ impl Parser {
     /// undocumented, so it gets its own granular category and a project whose enums are
     /// generated can accept it without loosening any other check.
     pub fn validate_enums(&mut self) {
-        let enums = self.of_kind(Kind::Enum).to_vec();
+        let enums = self.doc.of_kind(Kind::Enum).to_vec();
         for colref in enums {
             let members = self.elements_in_collection(Kind::Field, colref);
             if members.is_empty() {
-                let (name, file, line) = self.locate(colref);
-                self.diagnostics.add(
+                let (name, file, line) = self.doc.locate(colref);
+                self.resolution.diagnostics.add(
                     Category::Structure,
                     format!(
                         "@enum {name} has no members; the tag must be on a table of \
@@ -1119,17 +1012,17 @@ impl Parser {
                 continue;
             }
             for member in members {
-                let (name, file, line) = self.locate(member);
-                if self.item(member).raw_content.is_empty() {
-                    self.diagnostics.add(
+                let (name, file, line) = self.doc.locate(member);
+                if self.doc.item(member).raw_content.is_empty() {
+                    self.resolution.diagnostics.add(
                         Category::UndocumentedEnumMembers,
                         format!("@enum member {name} has no doc comment"),
                         Some(&file),
                         line,
                     );
                 }
-                if !is_integer_literal(self.item(member).value.as_deref()) {
-                    self.diagnostics.add(
+                if !is_integer_literal(self.doc.item(member).value.as_deref()) {
+                    self.resolution.diagnostics.add(
                         Category::Structure,
                         format!("@enum member {name} is not assigned an integer value"),
                         Some(&file),
@@ -1146,13 +1039,13 @@ impl Parser {
     fn reorder(&mut self, refs: Vec<ItemId>, topref: Option<ItemId>) -> Vec<ItemId> {
         let mut ordered = refs.clone();
         if let Some(topref) = topref {
-            ordered.retain(|r| self.topref(*r) == topref);
+            ordered.retain(|r| self.doc.topref(*r) == topref);
         }
         for r in refs {
-            if topref.is_some_and(|t| self.topref(r) != t) {
+            if topref.is_some_and(|t| self.doc.topref(r) != t) {
                 continue;
             }
-            let Some(order) = self.item(r).flags.order.clone() else {
+            let Some(order) = self.doc.item(r).flags.order.clone() else {
                 continue;
             };
             let (anchor, offset) = match order {
@@ -1169,7 +1062,10 @@ impl Parser {
                 Order::Before(anchor) => (anchor, 0),
                 Order::After(anchor) => (anchor, 1),
             };
-            match ordered.iter().position(|o| self.item(*o).symbol == anchor) {
+            match ordered
+                .iter()
+                .position(|o| self.doc.item(*o).symbol == anchor)
+            {
                 Some(at) => {
                     let at = at + offset;
                     ordered.retain(|x| *x != r);
@@ -1177,8 +1073,8 @@ impl Parser {
                     ordered.insert(at, r);
                 }
                 None => {
-                    let (_, file, line) = self.locate(r);
-                    self.diagnostics.add(
+                    let (_, file, line) = self.doc.locate(r);
+                    self.resolution.diagnostics.add(
                         Category::References,
                         format!("unknown @order anchor reference {anchor}"),
                         Some(&file),
@@ -1192,8 +1088,8 @@ impl Parser {
 
     /// The collections of a page, in render order.
     pub fn collections_for(&mut self, topref: ItemId) -> Vec<ItemId> {
-        let name = self.item(topref).name.clone();
-        let sections = self.collections_of(&name).to_vec();
+        let name = self.doc.item(topref).name.clone();
+        let sections = self.doc.collections_of(&name).to_vec();
         if sections.is_empty() {
             return Vec::new();
         }
@@ -1202,14 +1098,14 @@ impl Parser {
 
     /// The fields or functions of a collection, honouring `@within` and `@order`.
     pub fn elements_in_collection(&mut self, kind: Kind, colref: ItemId) -> Vec<ItemId> {
-        let colname = self.item(colref).name.clone();
+        let colname = self.doc.item(colref).name.clone();
         // `@section` names need not be globally unique, so first find which pages have a
         // collection of this name.
         let mut found: Vec<String> = Vec::new();
-        for refs in self.collections.values() {
+        for refs in self.doc.collections.values() {
             for r in refs {
-                if self.item(*r).name == colname {
-                    let topsym = self.item(*r).topsym.clone();
+                if self.doc.item(*r).name == colname {
+                    let topsym = self.doc.item(*r).topsym.clone();
                     if !found.contains(&topsym) {
                         found.push(topsym);
                     }
@@ -1217,14 +1113,14 @@ impl Parser {
             }
         }
 
-        let mut topsym = Some(self.item(colref).topsym.clone());
+        let mut topsym = Some(self.doc.item(colref).topsym.clone());
         if found.len() <= 1 {
             topsym = None;
-        } else if !found.contains(&self.item(colref).topsym) {
-            let owner = self.item(colref).topsym.clone();
-            let (_, file, line) = self.locate(colref);
+        } else if !found.contains(&self.doc.item(colref).topsym) {
+            let owner = self.doc.item(colref).topsym.clone();
+            let (_, file, line) = self.doc.locate(colref);
             found.sort();
-            self.diagnostics.add(
+            self.resolution.diagnostics.add(
                 Category::References,
                 format!(
                     "collection \"{colname}\" referenced by {owner} is ambiguous as it \
@@ -1239,8 +1135,8 @@ impl Parser {
         }
 
         let mut elems = Vec::new();
-        for r in self.of_kind(kind) {
-            let item = self.item(*r);
+        for r in self.doc.of_kind(kind) {
+            let item = self.doc.item(*r);
             if let Some(topsym) = &topsym {
                 if *topsym != item.topsym {
                     continue;
@@ -1255,7 +1151,7 @@ impl Parser {
                 None => {
                     if item
                         .collection
-                        .is_some_and(|c| self.item(c).name == colname)
+                        .is_some_and(|c| self.doc.item(c).name == colname)
                     {
                         elems.push(*r);
                     }
@@ -1265,159 +1161,10 @@ impl Parser {
         self.reorder(elems, None)
     }
 
-    // -- cross references -------------------------------------------------------
-
-    /// Finds the element a `@{name}` or `` `name` `` refers to.
-    ///
-    /// The name is relative to the context's element: its own scopes first, then the
-    /// global space, then -- if the page is a class -- up the inheritance chain.
-    pub fn resolve_ref(&mut self, name: &str, at: &Context) -> Option<ItemId> {
-        let name: String = name
-            .chars()
-            .filter(|c| *c != '(' && *c != ')')
-            .map(|c| if c == ':' { '.' } else { c })
-            .collect();
-
-        let mut found = None;
-        if let Some(ctx) = at.item {
-            let mut candidates = vec![self.item(ctx).name.clone()];
-            candidates.extend(
-                self.item(ctx)
-                    .scopes
-                    .iter()
-                    .map(|s| self.item(*s).name.clone()),
-            );
-            for scope in candidates {
-                found = self.refs.get(&format!("{scope}.{name}")).copied();
-                if found.is_some() {
-                    break;
-                }
-            }
-        }
-        if found.is_none() {
-            found = self.refs.get(&name).copied();
-        }
-        if found.is_none() {
-            if let Some(ctx) = at.item {
-                let topref = self.topref(ctx);
-                if self.item(topref).kind == Kind::Class {
-                    for clsref in self.hierarchy(topref).into_iter().rev() {
-                        let qualified = format!("{}.{name}", self.item(clsref).name);
-                        found = self.refs.get(&qualified).copied();
-                        if found.is_some() {
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-
-        if let Some(id) = found {
-            self.trace_within(id, &name);
-        }
-        found
-    }
-
-    /// Records which page an element's `@within` target lives on, reporting a target that
-    /// several pages could satisfy.
-    fn trace_within(&mut self, id: ItemId, name: &str) {
-        let Some(within) = self.item(id).within.clone() else {
-            return;
-        };
-        if self.within_page.contains_key(&id) {
-            return;
-        }
-        let topsym = self.item(id).topsym.clone();
-        let here = self
-            .collections_of(&topsym)
-            .iter()
-            .any(|c| self.item(*c).symbol == within);
-        if here {
-            if let Some(page) = self.refs.get(&topsym).copied() {
-                self.within_page.insert(id, page);
-            }
-            return;
-        }
-        let mut candidates: Vec<String> = Vec::new();
-        for (owner, refs) in &self.collections {
-            if refs.iter().any(|c| self.item(*c).symbol == within) && !candidates.contains(owner) {
-                candidates.push(owner.clone());
-            }
-        }
-        if candidates.len() > 1 {
-            candidates.sort();
-            let (_, file, line) = self.locate(id);
-            self.diagnostics.add(
-                Category::References,
-                format!(
-                    "{name} is @within {within} which is ambiguous (in {})",
-                    candidates.join(", ")
-                ),
-                Some(&file),
-                line,
-            );
-        } else if let Some(page) = candidates
-            .pop()
-            .and_then(|owner| self.refs.get(&owner).copied())
-        {
-            self.within_page.insert(id, page);
-        }
-    }
-
-    /// A class and every ancestor along its first parent, oldest first.
-    pub fn hierarchy(&self, id: ItemId) -> Vec<ItemId> {
-        let mut chain = vec![id];
-        let mut seen: HashSet<ItemId> = HashSet::from([id]);
-        while let Some(first) = chain.first().copied() {
-            let Some(parent) = self.item(first).flags.inherits.first() else {
-                break;
-            };
-            let Some(sup) = self.refs.get(parent).copied() else {
-                break;
-            };
-            if !seen.insert(sup) {
-                break;
-            }
-            chain.insert(0, sup);
-        }
-        chain
-    }
-
-    /// Every class named in `@inherits`, in order, de-duplicated on the element rather
-    /// than the name -- `@alias` means two names can reach the same class.
-    pub fn parents(&self, id: ItemId) -> Vec<ItemId> {
-        let mut seen: HashSet<ItemId> = HashSet::new();
-        let mut out = Vec::new();
-        for name in &self.item(id).flags.inherits {
-            let Some(parent) = self.refs.get(name).copied() else {
-                continue;
-            };
-            if parent != id && seen.insert(parent) {
-                out.push(parent);
-            }
-        }
-        out
-    }
-
-    /// The markdown link for an element: a `luadox:<id>` target the renderer resolves.
-    pub fn ref_markdown(&self, id: ItemId, text: Option<&str>, style: RefStyle) -> String {
-        let tick = match style {
-            RefStyle::Code => "`",
-            RefStyle::Plain => "",
-        };
-        let parens = if self.item(id).kind == Kind::Function && text.is_none() {
-            "()"
-        } else {
-            ""
-        };
-        let label = text.unwrap_or(&self.item(id).name);
-        format!("[{tick}{label}{parens}{tick}](luadox:{})", self.item(id).id)
-    }
-
     /// Binds every `@alias` name recorded during the scan.
     pub fn bind_aliases(&mut self) {
         for (name, id) in std::mem::take(&mut self.aliases) {
-            self.refs.insert(name, id);
+            self.doc.refs.insert(name, id);
         }
     }
 }
