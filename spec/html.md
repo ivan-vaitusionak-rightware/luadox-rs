@@ -282,7 +282,7 @@ h.hexdigest()
 so it covers **all fourteen** files in `data/` — the eleven copied assets *and* the three
 templates — concatenated in sorted-path order, with no separators and no names. The paths
 it sorts carry the host separator (`img\i-left.svg` on Windows), which happens not to
-change the order for this bundle. The value is `658dac8` at the pinned oracle, and it
+change the order for this bundle. The value is `e0a859c` at the pinned oracle, and it
 appears as `?<version>` on every asset URL in the templates and in the generated head,
 topbar and search markup.
 

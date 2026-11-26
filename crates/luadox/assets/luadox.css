@@ -512,8 +512,8 @@ td.name span.tag.deprecated {
     font-weight: normal;
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    color: #b04040;
-    border: 1px solid #b04040;
+    color: #8a6d00;
+    border: 1px solid #8a6d00;
     border-radius: 3px;
     padding: 1px 5px;
     margin-left: 0.6em;
@@ -565,21 +565,30 @@ dl.functions dt span.icon::after {
     font-size: 140%;
 }
 
-dl.fields dt span.since::before,
-dl.functions dt span.since::before {
-    filter: saturate(0);
-    opacity: 0.9;
-    content: "🕐";
-    padding-right: 0.5em;
-}
-
-/* On a section heading @since is a lightweight stamp, not a pill. */
-h2 span.tag.since {
+/* @since renders as a lightweight, muted version stamp everywhere -- quiet
+   metadata, consistent between a heading (source or manual page) and a member,
+   never a pill and no icon. */
+h1 span.tag.since,
+h2 span.tag.since,
+h3 span.tag.since {
     font-size: 60%;
     font-weight: normal;
     color: #888;
     vertical-align: middle;
     margin-left: 0.6em;
+}
+dl.fields dt span.tag.since,
+dl.functions dt span.tag.since,
+td.name span.tag.since {
+    border: none;
+    background: none;
+    border-radius: 0;
+    padding: 0;
+    opacity: 1;
+    color: #888;
+    font-weight: normal;
+    font-size: 80%;
+    margin-left: 0.5em;
 }
 
 a.permalink:hover {

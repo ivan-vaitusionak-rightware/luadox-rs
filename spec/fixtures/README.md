@@ -62,7 +62,7 @@ Two fixtures need more than that, and `../fixture_setup.py` holds the extra line
   every fixture, so they are recorded as name + sha256 in `provenance.json` instead of
   being copied sixteen times.
 - The `?<assets_version>` cache-buster **is** kept verbatim. Its value for the pinned
-  oracle is `658dac8`. A candidate implementation that ships the same assets encoded
+  oracle is `e0a859c`. A candidate implementation that ships the same assets encoded
   differently will differ on it, so normalise `?<hex>` to `?ASSETS_VERSION` on both sides
   before comparing, as `../normalize.py` does.
 - **Line endings are reduced to LF on copy.** The oracle opens its output files in text
