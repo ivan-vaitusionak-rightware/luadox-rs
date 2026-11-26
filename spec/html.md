@@ -466,7 +466,7 @@ A field row:
 ```html
 <tr>
 <!-- not compact -->
-<td class="name"><a href="#{name}"><var>{title}</var></a>{enum value}</td>
+<td class="name"><a href="#{name}"><var>{title}</var></a>{enum value}{deprecated}</td>
 <!-- compact -->
 <td class="name"><var id="{name}">{title}</var>{enum value}{deprecated}{since}{permalink}</td>
 
@@ -481,7 +481,7 @@ A field row:
 A function row is the same shape with `<td class="doc">` **always** emitted, the name cell
 
 ```html
-<td class="name"><a href="#{name}"><var>{display}</var></a>()</td>
+<td class="name"><a href="#{name}"><var>{display}</var></a>(){deprecated}</td>
 <td class="name"><var id="{name}">{display}</var>({params}){deprecated}{since}{permalink}</td>
 ```
 
@@ -492,7 +492,8 @@ without markdown rendering — unlike the field one.
 
 `{enum value}` is `' = <span class="value">{ref.value}</span>'` when the collection has
 the `enum` flag and the field captured a literal, and empty otherwise. `{deprecated}` is
-`<span class="tag deprecated">deprecated</span>` and appears **only in compact rows**.
+`<span class="tag deprecated">deprecated</span>` on a deprecated element's row, compact or
+not; luadox before 1.4.0 marked only compact rows.
 `{since}` is the stamp of §6, inline, and empty when the element has no `@since`.
 
 The doc cell is:
@@ -507,6 +508,8 @@ The doc cell is:
 > `enum`: `<var>Trap</var> = <span class="value">0</span>`, and the undocumented member's
 > row has no `<td class="doc">` at all.
 > `compact`: the trace row carries the marker and the permalink inside the name cell.
+> `deprecated_since`: the non-compact rows of `Legacy.old` and `Legacy:run` carry the marker
+> after the name.
 > `within_order`: `<td class="meta"><p>read-only</p>` in the table, `<span class="tag
 > meta">read-only</span>` in the detail list.
 

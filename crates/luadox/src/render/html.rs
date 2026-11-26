@@ -951,8 +951,9 @@ impl Renderer<'_> {
                         "<td class=\"name\"><var id=\"{name}\">{title}</var>{enum_value}{marker}{since}{link}</td>"
                     ));
                 } else {
+                    let marker = self.deprecated_marker(id);
                     out.line(format_args!(
-                        "<td class=\"name\"><a href=\"#{name}\"><var>{title}</var></a>{enum_value}</td>"
+                        "<td class=\"name\"><a href=\"#{name}\"><var>{title}</var></a>{enum_value}{marker}</td>"
                     ));
                 }
                 let mut nmeta = columns.fields_meta;
@@ -1027,8 +1028,9 @@ impl Renderer<'_> {
                         "<td class=\"name\"><var id=\"{name}\">{display}</var>({params}){marker}{since}{link}</td>"
                     ));
                 } else {
+                    let marker = self.deprecated_marker(id);
                     out.line(format_args!(
-                        "<td class=\"name\"><a href=\"#{name}\"><var>{display}</var></a>()</td>"
+                        "<td class=\"name\"><a href=\"#{name}\"><var>{display}</var></a>(){marker}</td>"
                     ));
                 }
                 let mut nmeta = columns.functions_meta;
