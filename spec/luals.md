@@ -52,7 +52,7 @@ The first lines are always, in order:
                                              ← one empty line
 ```
 
-`<version>` is `luadox.version.__version__`, `2.0.0dev0` at the pinned oracle. `<title>`
+`<version>` is `luadox.version.__version__`, `1.4.0` at the pinned oracle. `<title>`
 is `project.title`, falling back to `project.name`; when neither is set the line is
 omitted entirely and the header is three lines.
 

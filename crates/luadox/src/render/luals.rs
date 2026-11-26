@@ -55,7 +55,7 @@ const DEFAULT_FIELD_TYPE: &str = "any";
 /// The version string the header carries. It is the Python package's, not this crate's:
 /// the file says which luadox generated it, and two implementations of one specification
 /// generating different headers would be a difference in output.
-const LUADOX_VERSION: &str = "2.0.0dev0";
+const LUADOX_VERSION: &str = "1.4.0";
 
 struct Renderer<'a> {
     parser: &'a mut Parser,
