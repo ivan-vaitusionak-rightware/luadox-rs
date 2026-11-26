@@ -502,12 +502,15 @@ The doc cell is:
   The first sentence stops *before* its final period, so a synopsis line ends without one;
   `skip_leading` steps over leading admonitions so a `@deprecated` box cannot become the
   summary.
-- compact — the **whole** content, minus a leading `Admonition` when the ref is
-  deprecated (the marker carries that signal).
+- compact — the **whole** content. When the ref is deprecated, its leading `Admonition` is
+  unboxed: the explanation's html, then the rest, concatenated with no separator. The
+  marker in the name cell carries the signal, so the cell keeps the explanation without a
+  box. Luadox before 1.4.0 dropped the explanation.
 
 > `enum`: `<var>Trap</var> = <span class="value">0</span>`, and the undocumented member's
 > row has no `<td class="doc">` at all.
-> `compact`: the trace row carries the marker and the permalink inside the name cell.
+> `compact`: the trace row carries the marker and the permalink inside the name cell, and
+> its doc cell starts with the explanation, `<p>Use verbose instead.</p>`.
 > `deprecated_since`: the non-compact rows of `Legacy.old` and `Legacy:run` carry the marker
 > after the name.
 > `within_order`: `<td class="meta"><p>read-only</p>` in the table, `<span class="tag

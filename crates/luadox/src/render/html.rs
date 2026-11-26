@@ -1065,17 +1065,17 @@ impl Renderer<'_> {
     }
 
     /// A synopsis cell of a compact row, which has no detail box to hold the rest: the
-    /// whole documentation minus a leading Deprecated box, whose marker already carries
-    /// that signal.
+    /// whole documentation, with a deprecated element's leading Deprecated box unboxed to
+    /// its explanation -- the marker in the name cell already says it is deprecated.
     fn synopsis_whole(&mut self, id: ItemId) -> String {
         self.parser.resolve_item_content(id);
-        let content = &self.parser.item(id).content;
-        let deprecated = self.parser.item(id).flags.deprecated.is_some();
-        let leading_admonition = matches!(content.0.first(), Some(Fragment::Admonition { .. }));
-        if deprecated && leading_admonition {
-            return self.fragments_html(content.0.get(1..).unwrap_or(&[]));
+        let item = self.parser.item(id);
+        match (&item.flags.deprecated, item.content.0.split_first()) {
+            (Some(_), Some((Fragment::Admonition { content, .. }, rest))) => {
+                self.content_html(content) + &self.fragments_html(rest)
+            }
+            _ => self.content_html(&item.content),
         }
-        self.content_html(content)
     }
 
     fn enum_value(&self, col: ItemId, id: ItemId) -> String {
