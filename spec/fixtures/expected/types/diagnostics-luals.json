@@ -18,12 +18,6 @@
       "file": "types.lua",
       "line": 19,
       "message": "Shape.undocumented() missing @tparam for \"a\" parameter"
-    },
-    {
-      "category": "untyped",
-      "file": "types.lua",
-      "line": 19,
-      "message": "parameter \"a\" of Shape.undocumented has no documented type"
     }
   ]
 }

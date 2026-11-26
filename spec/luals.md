@@ -319,8 +319,8 @@ function <symbol>(<names>) end
   order, with the types and description of its `@tparam` if there is one and with an
   empty list and empty content if there is not. A `@tparam` for a parameter that is not
   in the signature is dropped by the prerenderer and never reaches here.
-- An untyped parameter renders as `any` (via `_map_type([])`) and raises a diagnostic
-  (§8.2).
+- An untyped parameter renders as `any` (via `_map_type([])`). The prerender stage has
+  already reported it (§8.2); this renderer does not report it again.
 - The parameter description is `_inline(doc)` (§4.5) and is appended after a single
   space; when it is empty the line ends after the type.
 - The return description is appended after `' # '` — the LuaLS marker separating a
@@ -556,9 +556,9 @@ and ignored here.
 
 ## 8. Diagnostics this renderer raises
 
-Two categories. `types` is raised **only** by this renderer, so it never appears in an
-html or json run of the same input. `untyped` is raised by the prerenderer in every run
-*and* a second time here, with a different message (§8.2).
+One category. `types` is raised **only** by this renderer, so it never appears in an
+html or json run of the same input. `untyped` is raised by the prerenderer in every run,
+and not here (§8.2).
 
 ### LS-8.1 `types`
 
@@ -573,23 +573,13 @@ type name "<part>" does not resolve to a documented class or table
 
 ### LS-8.2 `untyped`
 
-One per parameter with no types, again at the element's line:
+A parameter with no types is reported once, by the prerender stage, in every renderer:
+`<name>() missing @tparam for "<param>" parameter`. Luadox before 1.4.0 reported it a
+second time from this renderer, as `parameter "<name>" of <ref.symbol> has no documented
+type`; 1.4.0 dropped that duplicate.
 
-```
-parameter "<name>" of <ref.symbol> has no documented type
-```
-
-This is raised **in addition to** the prerender stage's own
-`<name>() missing @tparam for "<param>" parameter`, which fires for the same parameter in
-every renderer. A luals run therefore reports the same gap twice, under the same
-category, at the same line, with two different messages.
-
-> `types`: `diagnostics-luals.json` has four entries and `diagnostics-html.json` one.
+> `types`: `diagnostics-luals.json` has three entries and `diagnostics-html.json` one.
 > Both runs exit 1.
-
-The upstream `origin/pr4-review` removes the duplicate; the oracle has it. A Phase 3
-implementation that emits it once is *better*, and that is a deliberate deviation, not a
-silent match.
 
 ---
 
