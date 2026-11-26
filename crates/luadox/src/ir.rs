@@ -87,6 +87,10 @@ pub enum Kind {
     Pseudo,
     Section,
     Table,
+    /// An `@enum`: a table whose members are a closed set of integer constants. Every
+    /// assignment in it is a member, documented or not, and the LuaLS renderer emits it as
+    /// a native `---@enum`.
+    Enum,
 }
 
 impl Kind {
@@ -99,7 +103,9 @@ impl Kind {
             Self::Module => "module",
             Self::Pseudo => "",
             Self::Section => "section",
-            Self::Table => "table",
+            // The Python's type for an `@enum` is its `TableRef`'s, so every output that
+            // names a kind says `table` for both.
+            Self::Table | Self::Enum => "table",
         }
     }
 
@@ -117,7 +123,13 @@ impl Kind {
     pub fn is_collection(self) -> bool {
         matches!(
             self,
-            Self::Class | Self::Module | Self::Manual | Self::Pseudo | Self::Section | Self::Table
+            Self::Class
+                | Self::Module
+                | Self::Manual
+                | Self::Pseudo
+                | Self::Section
+                | Self::Table
+                | Self::Enum
         )
     }
 
@@ -125,8 +137,14 @@ impl Kind {
     pub fn is_scope(self) -> bool {
         matches!(
             self,
-            Self::Class | Self::Module | Self::Manual | Self::Table
+            Self::Class | Self::Module | Self::Manual | Self::Table | Self::Enum
         )
+    }
+
+    /// A `@table` or an `@enum`: a collection declared on a table constructor, which its
+    /// closing brace ends.
+    pub fn is_table(self) -> bool {
+        matches!(self, Self::Table | Self::Enum)
     }
 }
 
@@ -158,7 +176,6 @@ pub struct Flags {
     pub meta: Option<String>,
     pub types: Option<Vec<String>>,
     pub order: Option<Order>,
-    pub is_enum: bool,
 }
 
 /// What `@deprecated` said. Repeated tags accumulate, so no explanation is silently
@@ -481,7 +498,7 @@ impl Item {
             Kind::Manual if self.name == "index" => Page::Landing,
             Kind::Manual => Page::Manual,
             Kind::Pseudo => Page::Search,
-            Kind::Field | Kind::Function | Kind::Section | Kind::Table => return None,
+            Kind::Field | Kind::Function | Kind::Section | Kind::Table | Kind::Enum => return None,
         })
     }
 }

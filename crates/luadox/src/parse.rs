@@ -622,7 +622,7 @@ impl Parser {
                 table_level += code.matches('{').count() as i32;
                 table_level -= code.matches('}').count() as i32;
                 while scopes.last().is_some_and(|s| {
-                    self.item(*s).kind == Kind::Table
+                    self.item(*s).kind.is_table()
                         && self
                             .item(*s)
                             .brace_depth
@@ -783,8 +783,7 @@ impl Parser {
         let Some(member_scope) = scopes.last().copied() else {
             return;
         };
-        let in_enum =
-            self.item(member_scope).kind == Kind::Table && self.item(member_scope).flags.is_enum;
+        let in_enum = self.item(member_scope).kind == Kind::Enum;
         let in_section = self.item(collection).kind == Kind::Section;
         if !in_enum && !in_section {
             return;
@@ -879,13 +878,7 @@ impl Parser {
         let mut unprocessed: Vec<Tag> = Vec::new();
         for tag in parsed {
             handled += 1;
-            if let Some(name) = tag.collection_name() {
-                let kind = match tag {
-                    Tag::Class(_) => Kind::Class,
-                    Tag::Module(_) => Kind::Module,
-                    Tag::Section(_) => Kind::Section,
-                    _ => Kind::Table,
-                };
+            if let Some((kind, name)) = tag.collection() {
                 // A class replaces any class already in scope: nested classes are not a
                 // thing, and the new one must not be scoped inside the old.
                 if kind == Kind::Class
@@ -927,10 +920,7 @@ impl Parser {
                         let root = scopes.first().copied().unwrap_or(id);
                         *scopes = vec![root, id];
                     }
-                    Kind::Table => {
-                        if matches!(tag, Tag::Enum(_)) {
-                            self.item_mut(id).flags.is_enum = true;
-                        }
+                    Kind::Table | Kind::Enum => {
                         scopes.push(id);
                         *parse_next_code_line = false;
                     }
@@ -1075,11 +1065,8 @@ impl Parser {
     /// undocumented, so it gets its own granular category and a project whose enums are
     /// generated can accept it without loosening any other check.
     pub fn validate_enums(&mut self) {
-        let tables = self.of_kind(Kind::Table).to_vec();
-        for colref in tables {
-            if !self.item(colref).flags.is_enum {
-                continue;
-            }
+        let enums = self.of_kind(Kind::Enum).to_vec();
+        for colref in enums {
             let members = self.elements_in_collection(Kind::Field, colref);
             if members.is_empty() {
                 let (name, file, line) = self.locate(colref);

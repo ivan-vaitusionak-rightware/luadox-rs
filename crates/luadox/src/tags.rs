@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use crate::ir::{AdmonitionLevel, Member, Order};
+use crate::ir::{AdmonitionLevel, Kind, Member, Order};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Tag {
@@ -111,20 +111,14 @@ impl Tag {
         }
     }
 
-    pub fn is_collection(&self) -> bool {
-        matches!(
-            self,
-            Self::Module(_) | Self::Class(_) | Self::Section(_) | Self::Table(_) | Self::Enum(_)
-        )
-    }
-
-    pub fn collection_name(&self) -> Option<&str> {
+    /// The kind of collection a collection tag declares, and its name.
+    pub fn collection(&self) -> Option<(Kind, &str)> {
         match self {
-            Self::Module(n)
-            | Self::Class(n)
-            | Self::Section(n)
-            | Self::Table(n)
-            | Self::Enum(n) => Some(n),
+            Self::Module(n) => Some((Kind::Module, n)),
+            Self::Class(n) => Some((Kind::Class, n)),
+            Self::Section(n) => Some((Kind::Section, n)),
+            Self::Table(n) => Some((Kind::Table, n)),
+            Self::Enum(n) => Some((Kind::Enum, n)),
             _ => None,
         }
     }

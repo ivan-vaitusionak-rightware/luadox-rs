@@ -80,7 +80,7 @@ fn classmod(parser: &mut Parser, topref: ItemId) -> Json {
                 .map(|m| Json::Str(m.as_str().to_string()))
                 .collect(),
         );
-        let is_enum = Json::Bool(parser.item(colref).flags.is_enum);
+        let is_enum = Json::Bool(parser.item(colref).kind == Kind::Enum);
         let mut section = self_section(
             parser,
             colref,

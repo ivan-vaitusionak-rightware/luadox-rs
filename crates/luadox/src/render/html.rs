@@ -1071,7 +1071,7 @@ impl Renderer<'_> {
     }
 
     fn enum_value(&self, col: ItemId, id: ItemId) -> String {
-        let is_enum = self.parser.item(col).flags.is_enum;
+        let is_enum = self.parser.item(col).kind == Kind::Enum;
         match self
             .parser
             .item(id)

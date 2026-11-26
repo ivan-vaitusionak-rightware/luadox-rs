@@ -203,7 +203,7 @@ impl Renderer<'_> {
     fn emit_collections(&mut self, topref: ItemId) {
         for col in self.parser.item(topref).collections.clone() {
             self.parser.focus(col);
-            if self.parser.item(col).kind == Kind::Table {
+            if self.parser.item(col).kind.is_table() {
                 self.emit_table(col);
             } else {
                 self.emit_members(col);
@@ -417,7 +417,10 @@ impl Renderer<'_> {
                 // must not hijack a type position.
                 let found = self.parser.resolve_ref(part);
                 if let Some(found) = found {
-                    if matches!(self.parser.item(found).kind, Kind::Class | Kind::Table) {
+                    if matches!(
+                        self.parser.item(found).kind,
+                        Kind::Class | Kind::Table | Kind::Enum
+                    ) {
                         mapped.push(self.parser.item(found).name.clone());
                         continue;
                     }
