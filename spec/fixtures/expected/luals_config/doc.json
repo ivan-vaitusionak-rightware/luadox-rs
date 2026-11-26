@@ -19,6 +19,19 @@
               "type": "markdown",
               "value": "The application object type."
             }
+          ],
+          "functions": [
+            {
+              "id": "1cf5ecd24d48f59a6459a70303efd6c64b8712de",
+              "name": "Application.quit",
+              "display": "Application:quit",
+              "content": [
+                {
+                  "type": "markdown",
+                  "value": "Quits the application. It documents no return, so with undocumented_returns = none\nits definition gets none."
+                }
+              ]
+            }
           ]
         }
       ]

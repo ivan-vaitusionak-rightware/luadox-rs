@@ -49,6 +49,8 @@ pub enum Error {
     LualsGlobal(String),
     /// A `[luals] open_classes` name that is no documented class or non-enum table.
     LualsOpenClass(String),
+    /// A `[luals] undocumented_returns` that is neither `any` nor `none`.
+    LualsUndocumentedReturns(String),
     Io {
         path: PathBuf,
         source: io::Error,
@@ -100,6 +102,10 @@ impl fmt::Display for Error {
             Self::LualsGlobal(token) => write!(
                 f,
                 "invalid [luals] globals token \"{token}\": expected name[:type]"
+            ),
+            Self::LualsUndocumentedReturns(value) => write!(
+                f,
+                "invalid [luals] undocumented_returns \"{value}\": expected any or none"
             ),
             Self::LualsOpenClass(name) => write!(
                 f,

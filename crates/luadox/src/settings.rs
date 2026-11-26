@@ -53,15 +53,17 @@ pub struct Templates {
     pub sidebar: Option<String>,
 }
 
-/// The `[luals]` section. `globals` and `open_classes` are kept as written: the LuaLS
-/// renderer parses them, and a malformed one is its error to report -- `open_classes`
-/// names elements, which only exist once every file is read.
+/// The `[luals]` section. `globals`, `open_classes` and `undocumented_returns` are kept as
+/// written: the LuaLS renderer parses them, and a malformed one is its error to report, so
+/// it fails a luals run and no other -- and `open_classes` names elements, which only
+/// exist once every file is read.
 #[derive(Debug, Clone, Default)]
 pub struct Luals {
     pub mixin_suffix: String,
     pub mixin_doc_phrase: String,
     pub globals: String,
     pub open_classes: String,
+    pub undocumented_returns: String,
 }
 
 /// One topbar link. The Python has no fallback for a missing `text` and dies on it; an
@@ -139,6 +141,7 @@ impl Settings {
                 mixin_doc_phrase: config.get_or("luals", "mixin_doc_phrase", ""),
                 globals: config.get_or("luals", "globals", ""),
                 open_classes: config.get_or("luals", "open_classes", ""),
+                undocumented_returns: config.get_or("luals", "undocumented_returns", "any"),
             },
             links: links.into_iter().map(|(_, link)| link).collect(),
         })

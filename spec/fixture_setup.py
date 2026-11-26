@@ -40,6 +40,7 @@ EXTRA_CONFIG = {
         'mixin_suffix = Metadata',
         'mixin_doc_phrase = Inherits properties from',
         'open_classes = Application',
+        'undocumented_returns = none',
     ],
 }
 

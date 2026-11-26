@@ -60,6 +60,26 @@ const LUADOX_VERSION: &str = "1.4.0";
 /// How far an `---@enum` member is indented inside its table literal.
 const MEMBER_INDENT: &str = "    ";
 
+/// What a function that documents no `@treturn` is given: `[luals] undocumented_returns`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UndocumentedReturns {
+    /// `---@return any`. With no return at all, the empty definition body makes the
+    /// language server infer `nil` and reject `local x = obj:create()`.
+    Any,
+    /// Nothing, for an API that documents every return it has.
+    Omitted,
+}
+
+impl UndocumentedReturns {
+    fn parse(value: &str) -> Result<Self, Error> {
+        match value {
+            "any" => Ok(Self::Any),
+            "none" => Ok(Self::Omitted),
+            other => Err(Error::LualsUndocumentedReturns(other.to_string())),
+        }
+    }
+}
+
 /// What a function is in the definitions file.
 enum Definition {
     /// Displayed as its class, the form a caller writes to construct an instance -- a
@@ -78,6 +98,7 @@ struct Renderer<'a> {
     enum_names: HashSet<String>,
     /// The classes and tables `[luals] open_classes` names.
     open: HashSet<ItemId>,
+    undocumented_returns: UndocumentedReturns,
     mixin_suffix: String,
     mixin_phrase: String,
 }
@@ -96,6 +117,8 @@ pub fn render(parser: &mut Parser, toprefs: &[ItemId]) -> Result<String, Error> 
     let mixin_suffix = parser.settings.luals.mixin_suffix.clone();
     let mixin_phrase = parser.settings.luals.mixin_doc_phrase.clone();
     let globals = parse_globals(&parser.settings.luals.globals)?;
+    let undocumented_returns =
+        UndocumentedReturns::parse(&parser.settings.luals.undocumented_returns)?;
     let open = resolve_open_classes(parser, &parser.settings.luals.open_classes)?;
 
     let mut r = Renderer {
@@ -104,6 +127,7 @@ pub fn render(parser: &mut Parser, toprefs: &[ItemId]) -> Result<String, Error> 
         classnames,
         enum_names,
         open,
+        undocumented_returns,
         mixin_suffix,
         mixin_phrase,
     };
@@ -414,10 +438,13 @@ impl Renderer<'_> {
 
         let returns = self.parser.item(id).returns.clone();
         if returns.is_empty() {
-            // With no documented return, an empty body makes the language server infer
-            // `nil` and reject `local x = obj:create()`, so fall back to the same
-            // permissive `any` the fields use rather than claim nil.
-            self.out(format!("---@return {DEFAULT_FIELD_TYPE}"));
+            match self.undocumented_returns {
+                // The same permissive `any` the fields use, rather than claim `nil`.
+                UndocumentedReturns::Any => {
+                    self.out(format!("---@return {DEFAULT_FIELD_TYPE}"));
+                }
+                UndocumentedReturns::Omitted => {}
+            }
         } else {
             for ret in &returns {
                 let mut line = format!("---@return {}", self.map_type(&ret.types));
@@ -909,6 +936,24 @@ mod tests {
         assert_eq!(owner_of("a.b:c"), Some("a.b"));
         assert_eq!(owner_of("global"), None);
         assert_eq!(owner_of("a.b c"), None);
+    }
+
+    #[test]
+    fn undocumented_returns_is_any_or_none() {
+        assert_eq!(
+            UndocumentedReturns::parse("any").ok(),
+            Some(UndocumentedReturns::Any)
+        );
+        assert_eq!(
+            UndocumentedReturns::parse("none").ok(),
+            Some(UndocumentedReturns::Omitted)
+        );
+        for bad in ["", "None", "nil"] {
+            match UndocumentedReturns::parse(bad) {
+                Err(Error::LualsUndocumentedReturns(value)) => assert_eq!(value, bad),
+                other => panic!("{bad:?} must be refused, got {other:?}"),
+            }
+        }
     }
 
     #[test]

@@ -167,7 +167,7 @@ renderer, which is the shortest description of §7.
 | `parser.refs_by_id` | `@see` names and the mixin-phrase lookup |
 | `parser.resolve_ref` | type-name resolution (§5) |
 | `parser.diagnostics` | the two categories this renderer raises (§8) |
-| `config` | `[luals] globals`, `mixin_suffix`, `mixin_doc_phrase`, `open_classes`; `project.title`/`name` |
+| `config` | `[luals] globals`, `mixin_suffix`, `mixin_doc_phrase`, `open_classes`, `undocumented_returns`; `project.title`/`name` |
 
 Note what is **not** there: `ref.display` (the derived name; only the `@display` flag of
 a function is read), `ref.title`, `col.compact`, `col.level`,
@@ -376,9 +376,13 @@ function <symbol>(<names>) end
   space; when it is empty the line ends after the type.
 - The return description is appended after `' # '` — the LuaLS marker separating a
   return's type from its description. Parameters use a plain space; returns use ` # `.
-- **With no `@treturn` at all, exactly one `---@return any` is emitted.** The renderer
-  never emits a zero-return function, because an empty body would make the language
-  server infer `nil` and reject `local x = obj:create()`.
+- **With no `@treturn` at all, exactly one `---@return any` is emitted**, because an
+  empty body would make the language server infer `nil` and reject
+  `local x = obj:create()`. An API that documents every return opts out with
+  `[luals] undocumented_returns = none`, which emits no `---@return` for such a function.
+  The value is `any` when unset; anything but `any` or `none` **exits 1** after
+  `log.critical('invalid [luals] undocumented_returns "%s": expected any or none', value)`,
+  in a luals run only.
 - When the path before the last `.` or `:` of the definition names an `@enum`, the
   definition is preceded by `---@diagnostic disable-next-line: inject-field`: LuaLS reports
   `inject-field` for any function added to an `---@enum` table, wherever it is defined,

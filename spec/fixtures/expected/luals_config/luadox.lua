@@ -14,6 +14,10 @@ env = nil
 ---@field [string] any
 Application = {}
 
+---Quits the application. It documents no return, so with undocumented_returns = none
+---its definition gets none.
+function Application:quit() end
+
 ---A widget.
 ---
 ---Inherits properties from WidgetMetadata and Application.
