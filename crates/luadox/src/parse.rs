@@ -16,14 +16,23 @@ use crate::settings::Settings;
 use crate::tags::{self, Tag};
 use crate::util;
 
-/// The file and element a message is about. The Python keeps one of these on the parser
-/// and mutates it from everywhere; it is carried explicitly here because the *value at
-/// the time of a call* decides how a cross reference resolves.
+/// What a cross reference resolves against, and where a report about it points: the
+/// element whose scopes a name is looked up in, and the file and line being read. The
+/// Python keeps one on the parser and mutates it from everywhere; here every call that
+/// resolves is handed one, because the context *at that call* decides what a name means.
 #[derive(Debug, Default, Clone)]
 pub struct Context {
     pub file: Option<String>,
     pub line: Option<u32>,
     pub item: Option<ItemId>,
+}
+
+impl Context {
+    /// The context once a block has been read: still the element, but no line, because
+    /// the Python's context keeps the line its end-of-block sentinel set.
+    pub fn without_line(self) -> Self {
+        Self { line: None, ..self }
+    }
 }
 
 /// A documentation block while it is being scanned: the comment lines seen so far and
@@ -121,7 +130,6 @@ pub struct Parser {
     pub within_page: HashMap<ItemId, ItemId>,
     pub diagnostics: Diagnostics,
     pub settings: Settings,
-    pub ctx: Context,
     /// Modules discovered through `require()`, for a run that follows them.
     pub requires: Vec<String>,
     /// `@alias` names, bound once the block they were written in has become an element.
@@ -144,7 +152,6 @@ impl Parser {
             within_page: HashMap::new(),
             diagnostics: Diagnostics::allowing(settings.allow_incomplete.clone()),
             settings,
-            ctx: Context::default(),
             requires: Vec::new(),
             aliases: Vec::new(),
         }
@@ -164,17 +171,15 @@ impl Parser {
         self.items.get_mut(id)
     }
 
-    /// Points the context at an element, the way the Python's `ctx.update(ref=...)`
-    /// does. What is focused when a cross reference is resolved decides what it resolves
-    /// to, so the focus is set explicitly at every point the Python sets it.
-    pub fn focus(&mut self, id: ItemId) {
-        let (file, line) = {
-            let item = self.item(id);
-            (item.file.clone(), item.line)
-        };
-        self.ctx.file = Some(file);
-        self.ctx.line = line;
-        self.ctx.item = Some(id);
+    /// Resolving against an element, reported at its declaration: the context the
+    /// Python's `ctx.update(ref=...)` sets.
+    pub fn context(&self, id: ItemId) -> Context {
+        let item = self.item(id);
+        Context {
+            file: Some(item.file.clone()),
+            line: item.line,
+            item: Some(id),
+        }
     }
 
     pub fn of_kind(&self, kind: Kind) -> &[ItemId] {
@@ -525,10 +530,10 @@ impl Parser {
         id
     }
 
-    /// Resolves an element's content in place, against whatever is focused.
-    pub fn resolve_item_content(&mut self, id: ItemId) {
+    /// Resolves an element's content in place.
+    pub fn resolve_item_content(&mut self, id: ItemId, at: &Context) {
         let mut content = std::mem::take(&mut self.item_mut(id).content);
-        self.resolve_content(&mut content);
+        self.resolve_content(&mut content, at);
         self.item_mut(id).content = content;
     }
 
@@ -586,7 +591,6 @@ impl Parser {
         let mut parse_next_code_line = true;
         let mut table_level: i32 = 0;
 
-        self.ctx.file = Some(path.to_string());
         for (n, source_line) in (1u32..).zip(&file.lines) {
             // A `--[[ ]]` block is a comment, all of it. The Python has no notion of one,
             // which is how it documents a function that is commented out.
@@ -594,7 +598,6 @@ impl Parser {
                 continue;
             }
             let line = source_line.text.as_str();
-            self.ctx.line = Some(n);
 
             if current.is_none() && opens_block(line) {
                 current = Some(Current::Block(Box::new(Block::new(n))));
@@ -1266,9 +1269,9 @@ impl Parser {
 
     /// Finds the element a `@{name}` or `` `name` `` refers to.
     ///
-    /// The name is relative to the current context: its own scopes first, then the global
-    /// space, then -- if the page is a class -- up the inheritance chain.
-    pub fn resolve_ref(&mut self, name: &str) -> Option<ItemId> {
+    /// The name is relative to the context's element: its own scopes first, then the
+    /// global space, then -- if the page is a class -- up the inheritance chain.
+    pub fn resolve_ref(&mut self, name: &str, at: &Context) -> Option<ItemId> {
         let name: String = name
             .chars()
             .filter(|c| *c != '(' && *c != ')')
@@ -1276,7 +1279,7 @@ impl Parser {
             .collect();
 
         let mut found = None;
-        if let Some(ctx) = self.ctx.item {
+        if let Some(ctx) = at.item {
             let mut candidates = vec![self.item(ctx).name.clone()];
             candidates.extend(
                 self.item(ctx)
@@ -1295,7 +1298,7 @@ impl Parser {
             found = self.refs.get(&name).copied();
         }
         if found.is_none() {
-            if let Some(ctx) = self.ctx.item {
+            if let Some(ctx) = at.item {
                 let topref = self.topref(ctx);
                 if self.item(topref).kind == Kind::Class {
                     for clsref in self.hierarchy(topref).into_iter().rev() {

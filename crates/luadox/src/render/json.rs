@@ -7,12 +7,12 @@
 //!
 //! Cross references are resolved *here*, in exactly this traversal order, because that is
 //! where the Python resolves them: its `Markdown.get()` runs the first time a renderer
-//! asks, with whatever element the renderer had most recently focused. A field's `@{Foo}`
+//! asks, against the element the renderer is rendering under. A field's `@{Foo}`
 //! therefore resolves relative to the collection it is rendered under, not to the field.
 
 use crate::ir::{Content, Fragment, ItemId, Kind, SeeRef};
 use crate::json::Json;
-use crate::parse::Parser;
+use crate::parse::{Context, Parser};
 
 pub fn render(parser: &mut Parser, toprefs: &[ItemId]) -> Json {
     let mut project = Json::obj();
@@ -70,7 +70,7 @@ fn classmod(parser: &mut Parser, topref: ItemId) -> Json {
 
     let mut sections = Vec::new();
     for colref in parser.item(topref).collections.clone() {
-        parser.focus(colref);
+        let at = parser.context(colref);
         let compact = Json::Arr(
             parser
                 .item(colref)
@@ -84,6 +84,7 @@ fn classmod(parser: &mut Parser, topref: ItemId) -> Json {
         let mut section = self_section(
             parser,
             colref,
+            &at,
             vec![("compact", compact), ("enum", is_enum)],
         );
 
@@ -92,7 +93,7 @@ fn classmod(parser: &mut Parser, topref: ItemId) -> Json {
             .fields
             .clone()
             .into_iter()
-            .map(|id| field(parser, id))
+            .map(|id| field(parser, id, &at))
             .collect();
         if !fields.is_empty() {
             section.set("fields", Json::Arr(fields));
@@ -103,7 +104,7 @@ fn classmod(parser: &mut Parser, topref: ItemId) -> Json {
             .functions
             .clone()
             .into_iter()
-            .map(|id| function(parser, id))
+            .map(|id| function(parser, id, &at))
             .collect();
         if !functions.is_empty() {
             section.set("functions", Json::Arr(functions));
@@ -118,18 +119,28 @@ fn manual(parser: &mut Parser, topref: ItemId) -> Json {
     let mut out = top(parser, topref, Vec::new());
     let mut sections = Vec::new();
     for colref in parser.item(topref).collections.clone() {
-        parser.focus(colref);
+        let at = parser.context(colref);
         let level = parser
             .item(colref)
             .heading_level
             .map(|level| ("level", Json::Int(i64::from(level))));
-        sections.push(self_section(parser, colref, level.into_iter().collect()));
+        sections.push(self_section(
+            parser,
+            colref,
+            &at,
+            level.into_iter().collect(),
+        ));
     }
     out.set("sections", Json::Arr(sections));
     out
 }
 
-fn self_section(parser: &mut Parser, colref: ItemId, extra: Vec<(&str, Json)>) -> Json {
+fn self_section(
+    parser: &mut Parser,
+    colref: ItemId,
+    at: &Context,
+    extra: Vec<(&str, Json)>,
+) -> Json {
     let mut section = Json::obj();
     {
         let item = parser.item(colref);
@@ -141,20 +152,20 @@ fn self_section(parser: &mut Parser, colref: ItemId, extra: Vec<(&str, Json)>) -
     if let Some(since) = parser.item(colref).flags.since.clone() {
         section.set_if("since", Json::Str(since));
     }
-    if let Some(deprecated) = deprecated_json(parser, colref) {
+    if let Some(deprecated) = deprecated_json(parser, colref, at) {
         section.set("deprecated", deprecated);
     }
     for (key, value) in extra {
         section.set_if(key, value);
     }
-    let content = render_content(parser, colref);
+    let content = render_content(parser, colref, at);
     if !content.is_falsy() {
         section.set("content", content);
     }
     section
 }
 
-fn field(parser: &mut Parser, id: ItemId) -> Json {
+fn field(parser: &mut Parser, id: ItemId, at: &Context) -> Json {
     let mut out = Json::obj();
     {
         let item = parser.item(id);
@@ -164,7 +175,7 @@ fn field(parser: &mut Parser, id: ItemId) -> Json {
     }
     let types = parser.item(id).types.clone();
     if !types.is_empty() {
-        out.set("types", render_types(parser, &types));
+        out.set("types", render_types(parser, &types, at));
     }
     if let Some(meta) = parser.item(id).meta.clone() {
         out.set_if("meta", Json::Str(meta));
@@ -172,21 +183,21 @@ fn field(parser: &mut Parser, id: ItemId) -> Json {
     if let Some(since) = parser.item(id).flags.since.clone() {
         out.set_if("since", Json::Str(since));
     }
-    if let Some(deprecated) = deprecated_json(parser, id) {
+    if let Some(deprecated) = deprecated_json(parser, id, at) {
         out.set("deprecated", deprecated);
     }
     if let Some(value) = parser.item(id).value.clone() {
         out.set("value", Json::Str(value));
     }
-    let content = render_content(parser, id);
+    let content = render_content(parser, id, at);
     if !content.is_falsy() {
         out.set("content", content);
     }
     out
 }
 
-fn function(parser: &mut Parser, id: ItemId) -> Json {
-    let mut out = field(parser, id);
+fn function(parser: &mut Parser, id: ItemId, at: &Context) -> Json {
+    let mut out = field(parser, id, at);
 
     let params = parser.item(id).params.clone();
     if !params.is_empty() {
@@ -195,10 +206,10 @@ fn function(parser: &mut Parser, id: ItemId) -> Json {
             let mut entry = Json::obj();
             entry.set("name", param.name.clone().into());
             if !param.types.is_empty() {
-                entry.set("types", render_types(parser, &param.types));
+                entry.set("types", render_types(parser, &param.types, at));
             }
             let mut content = param.content;
-            parser.resolve_content(&mut content);
+            parser.resolve_content(&mut content, at);
             let content = content_json(parser, &content);
             if !content.is_falsy() {
                 entry.set("content", content);
@@ -214,10 +225,10 @@ fn function(parser: &mut Parser, id: ItemId) -> Json {
         for ret in returns {
             let mut entry = Json::obj();
             if !ret.types.is_empty() {
-                entry.set("types", render_types(parser, &ret.types));
+                entry.set("types", render_types(parser, &ret.types, at));
             }
             let mut content = ret.content;
-            parser.resolve_content(&mut content);
+            parser.resolve_content(&mut content, at);
             let content = content_json(parser, &content);
             if !content.is_falsy() {
                 entry.set("content", content);
@@ -230,12 +241,12 @@ fn function(parser: &mut Parser, id: ItemId) -> Json {
 }
 
 /// Presence signals deprecation; the value is the explanation, its cross references
-/// resolved against the focused element as the content's are, or `true` when the tag was
+/// resolved against the same element as the content's are, or `true` when the tag was
 /// bare.
-fn deprecated_json(parser: &mut Parser, id: ItemId) -> Option<Json> {
+fn deprecated_json(parser: &mut Parser, id: ItemId, at: &Context) -> Option<Json> {
     let deprecated = parser.item(id).flags.deprecated.clone()?;
     Some(match deprecated.explanation {
-        Some(explanation) => Json::Str(parser.resolve_text(&explanation)),
+        Some(explanation) => Json::Str(parser.resolve_text(&explanation, at)),
         None => Json::Bool(true),
     })
 }
@@ -255,14 +266,14 @@ fn named_refs(parser: &Parser, ids: &[ItemId]) -> Json {
 }
 
 /// A type name, with the element it names when there is one.
-fn render_types(parser: &mut Parser, types: &[String]) -> Json {
+fn render_types(parser: &mut Parser, types: &[String], at: &Context) -> Json {
     Json::Arr(
         types
             .iter()
             .map(|name| {
                 let mut out = Json::obj();
                 out.set("name", name.clone().into());
-                if let Some(found) = parser.resolve_ref(name) {
+                if let Some(found) = parser.resolve_ref(name, at) {
                     out.set("refid", parser.item(found).id.as_str().into());
                 }
                 out
@@ -271,10 +282,10 @@ fn render_types(parser: &mut Parser, types: &[String]) -> Json {
     )
 }
 
-/// Resolves an element's content against the element currently focused, then writes it.
-fn render_content(parser: &mut Parser, id: ItemId) -> Json {
+/// Resolves an element's content, then writes it.
+fn render_content(parser: &mut Parser, id: ItemId, at: &Context) -> Json {
     let mut content = std::mem::take(&mut parser.item_mut(id).content);
-    parser.resolve_content(&mut content);
+    parser.resolve_content(&mut content, at);
     let out = content_json(parser, &content);
     parser.item_mut(id).content = content;
     out

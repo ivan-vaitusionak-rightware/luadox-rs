@@ -17,7 +17,7 @@
 use std::collections::{BTreeSet, HashSet};
 
 use crate::ir::{AdmonitionLevel, Content, Fragment, ItemId, Kind, RefId, SeeRef};
-use crate::parse::Parser;
+use crate::parse::{Context, Parser};
 use crate::util;
 use crate::Error;
 
@@ -142,14 +142,12 @@ pub fn render(parser: &mut Parser, toprefs: &[ItemId]) -> Result<String, Error> 
     r.out("");
 
     if !globals.is_empty() {
-        // A configured global has no source location and resolves globally, so the parse
-        // context is cleared to keep a stale file:line off any diagnostic it produces.
-        r.parser.ctx.item = None;
-        r.parser.ctx.file = None;
-        r.parser.ctx.line = None;
+        // A configured global has no source location and resolves globally, so it is
+        // resolved against no element and its diagnostics carry no file:line.
+        let nowhere = Context::default();
         r.out("-- Globals injected into the script execution environment.");
         for (name, typ) in globals {
-            let mapped = r.map_type(&[typ]);
+            let mapped = r.map_type(&[typ], &nowhere);
             r.out(format!("---@type {mapped}"));
             r.out(format!("{name} = nil"));
         }
@@ -240,8 +238,8 @@ impl Renderer<'_> {
     // -- blocks ----------------------------------------------------------------
 
     fn emit_class(&mut self, topref: ItemId) {
-        self.parser.focus(topref);
-        let lines = self.content_lines(topref);
+        let at = self.parser.context(topref);
+        let lines = self.content_lines(topref, &at);
         self.emit_doc(topref, lines, "");
         let mut decl = format!("---@class {}", self.parser.item(topref).name);
         let parents = self.class_parents(topref);
@@ -282,17 +280,17 @@ impl Renderer<'_> {
     /// The `---@overload` that makes a class callable with its constructor's parameters,
     /// returning what the constructor documents, or else an instance of the class.
     fn constructor_overload(&mut self, id: ItemId) -> String {
-        self.parser.focus(id);
+        let at = self.parser.context(id);
         let item = self.parser.item(id);
         let (params, returns) = (item.params.clone(), item.returns.clone());
         let class = self.parser.item(self.parser.topref(id)).name.clone();
         let params: Vec<String> = params
             .iter()
-            .map(|param| format!("{}: {}", param.name, self.map_type(&param.types)))
+            .map(|param| format!("{}: {}", param.name, self.map_type(&param.types, &at)))
             .collect();
         let returns: Vec<String> = returns
             .iter()
-            .map(|ret| self.map_type(&ret.types))
+            .map(|ret| self.map_type(&ret.types, &at))
             .collect();
         let returns = if returns.is_empty() {
             class
@@ -303,11 +301,11 @@ impl Renderer<'_> {
     }
 
     fn emit_module(&mut self, topref: ItemId) {
-        self.parser.focus(topref);
         // An implicit module stands in for a source file rather than for a real Lua
         // table, so its members are emitted as globals and its own doc comment is lost.
         if !self.parser.item(topref).implicit {
-            let lines = self.content_lines(topref);
+            let at = self.parser.context(topref);
+            let lines = self.content_lines(topref, &at);
             self.emit_doc(topref, lines, "");
             self.out(format!("{} = {{}}", self.parser.item(topref).name));
             self.out("");
@@ -317,7 +315,6 @@ impl Renderer<'_> {
 
     fn emit_collections(&mut self, topref: ItemId) {
         for col in self.parser.item(topref).collections.clone() {
-            self.parser.focus(col);
             if self.parser.item(col).kind.is_table() {
                 self.emit_table(col);
             } else {
@@ -327,7 +324,7 @@ impl Renderer<'_> {
     }
 
     fn emit_table(&mut self, col: ItemId) {
-        self.parser.focus(col);
+        let at = self.parser.context(col);
         // The leading sentence was popped into the heading during prerender, so the two
         // are recombined for the table's doc comment.
         let heading = self.parser.item(col).heading.clone();
@@ -336,7 +333,7 @@ impl Renderer<'_> {
         } else {
             vec![strip_links(&heading)]
         };
-        lines.extend(self.content_lines(col));
+        lines.extend(self.content_lines(col, &at));
         self.emit_doc(col, lines, "");
         if self.parser.item(col).kind == Kind::Enum {
             self.emit_enum(col);
@@ -369,8 +366,8 @@ impl Renderer<'_> {
         self.out(format!("---@enum {name}"));
         self.out(format!("{name} = {{"));
         for id in self.parser.item(col).fields.clone() {
-            self.parser.focus(id);
-            let lines = self.content_lines(id);
+            let at = self.parser.context(id);
+            let lines = self.content_lines(id, &at);
             self.emit_doc(id, lines, MEMBER_INDENT);
             // A member with no parsed value, which `validate_enums` reported, stays as
             // `Member = nil`: the file is never executed and LuaLS keeps the key, so
@@ -396,8 +393,8 @@ impl Renderer<'_> {
     }
 
     fn emit_field(&mut self, id: ItemId) {
-        self.parser.focus(id);
-        let mut lines = self.content_lines(id);
+        let at = self.parser.context(id);
+        let mut lines = self.content_lines(id, &at);
         if let Some(meta) = self.parser.item(id).meta.clone().filter(|m| !m.is_empty()) {
             lines.push(format!("*{}*", strip_links(&meta)));
         }
@@ -406,7 +403,7 @@ impl Renderer<'_> {
         let typ = if types.is_empty() {
             DEFAULT_FIELD_TYPE.to_string()
         } else {
-            self.map_type(&types)
+            self.map_type(&types, &at)
         };
         self.out(format!("---@type {typ}"));
         let lhs = self.field_lhs(id);
@@ -419,15 +416,19 @@ impl Renderer<'_> {
             // Emitted as an `---@overload` on its class instead (see `emit_class`).
             return;
         };
-        self.parser.focus(id);
-        let lines = self.content_lines(id);
+        let at = self.parser.context(id);
+        let lines = self.content_lines(id, &at);
         self.emit_doc(id, lines, "");
 
         let params = self.parser.item(id).params.clone();
         for param in &params {
-            let mut line = format!("---@param {} {}", param.name, self.map_type(&param.types));
+            let mut line = format!(
+                "---@param {} {}",
+                param.name,
+                self.map_type(&param.types, &at)
+            );
             let mut content = param.content.clone();
-            self.parser.resolve_content(&mut content);
+            self.parser.resolve_content(&mut content, &at);
             let desc = self.inline(&content);
             if !desc.is_empty() {
                 line += &format!(" {desc}");
@@ -446,9 +447,9 @@ impl Renderer<'_> {
             }
         } else {
             for ret in &returns {
-                let mut line = format!("---@return {}", self.map_type(&ret.types));
+                let mut line = format!("---@return {}", self.map_type(&ret.types, &at));
                 let mut content = ret.content.clone();
-                self.parser.resolve_content(&mut content);
+                self.parser.resolve_content(&mut content, &at);
                 let desc = self.inline(&content);
                 if !desc.is_empty() {
                     // ` # ` is the LuaLS marker between a return's type and its
@@ -486,10 +487,10 @@ impl Renderer<'_> {
 
     // -- doc comments ----------------------------------------------------------
 
-    /// The element's content, resolved against whatever is focused, as markdown lines.
-    fn content_lines(&mut self, id: ItemId) -> Vec<String> {
+    /// The element's content, resolved, as markdown lines.
+    fn content_lines(&mut self, id: ItemId, at: &Context) -> Vec<String> {
         let mut content = std::mem::take(&mut self.parser.item_mut(id).content);
-        self.parser.resolve_content(&mut content);
+        self.parser.resolve_content(&mut content, at);
         let lines = self.content_to_lines(&content);
         self.parser.item_mut(id).content = content;
         lines
@@ -570,7 +571,7 @@ impl Renderer<'_> {
 
     // -- types -----------------------------------------------------------------
 
-    fn map_type(&mut self, types: &[String]) -> String {
+    fn map_type(&mut self, types: &[String], at: &Context) -> String {
         let mut mapped: Vec<String> = Vec::new();
         for entry in types {
             for part in entry.split('|') {
@@ -583,9 +584,10 @@ impl Renderer<'_> {
                 // typed as the enclosing class. Report it and emit it verbatim rather
                 // than repairing it.
                 if part.contains("::") {
-                    self.report_type(format!(
-                        "type name \"{part}\" uses C++ scope syntax; use \".\""
-                    ));
+                    self.report_type(
+                        format!("type name \"{part}\" uses C++ scope syntax; use \".\""),
+                        at,
+                    );
                     mapped.push(part.to_string());
                     continue;
                 }
@@ -593,10 +595,10 @@ impl Renderer<'_> {
                     mapped.push((*to).to_string());
                     continue;
                 }
-                // Resolution is relative to what is focused, so an unqualified name maps
-                // the way a cross reference would. A field or function of the same name
-                // must not hijack a type position.
-                let found = self.parser.resolve_ref(part);
+                // Resolution is relative to the element, so an unqualified name maps the
+                // way a cross reference would. A field or function of the same name must
+                // not hijack a type position.
+                let found = self.parser.resolve_ref(part, at);
                 if let Some(found) = found {
                     if matches!(
                         self.parser.item(found).kind,
@@ -607,9 +609,12 @@ impl Renderer<'_> {
                     }
                 }
                 if !LUALS_BUILTIN_TYPES.contains(&part) && is_plain_type_name(part) {
-                    self.report_type(format!(
-                        "type name \"{part}\" does not resolve to a documented class or table"
-                    ));
+                    self.report_type(
+                        format!(
+                            "type name \"{part}\" does not resolve to a documented class or table"
+                        ),
+                        at,
+                    );
                 }
                 mapped.push(part.to_string());
             }
@@ -621,11 +626,13 @@ impl Renderer<'_> {
         }
     }
 
-    fn report_type(&mut self, message: String) {
-        let (file, line) = (self.parser.ctx.file.clone(), self.parser.ctx.line);
-        self.parser
-            .diagnostics
-            .add(crate::diag::Category::Types, message, file.as_deref(), line);
+    fn report_type(&mut self, message: String, at: &Context) {
+        self.parser.diagnostics.add(
+            crate::diag::Category::Types,
+            message,
+            at.file.as_deref(),
+            at.line,
+        );
     }
 
     // -- parents ---------------------------------------------------------------

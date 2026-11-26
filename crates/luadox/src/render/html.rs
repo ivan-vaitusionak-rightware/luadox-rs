@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use crate::assets;
 use crate::ir::{Content, Fragment, ItemId, Kind, Member, Page, RefId, SeeRef};
 use crate::markdown;
-use crate::parse::{Parser, RefStyle};
+use crate::parse::{Context, Parser, RefStyle};
 use crate::util;
 use crate::Error;
 
@@ -72,6 +72,8 @@ struct Renderer<'a> {
     version: String,
     templates: Templates,
     search: ItemId,
+    /// The page being rendered, which every relative link starts from.
+    page: ItemId,
     /// Class pages sorted by name, and module pages in registration order: the two
     /// orders the sidebar and the previous/next buttons walk.
     classes: Vec<ItemId>,
@@ -128,6 +130,7 @@ pub fn render(parser: &mut Parser, toprefs: &[ItemId]) -> Result<Vec<Output>, Er
         version: assets::version(),
         templates,
         search,
+        page: search,
         classes,
         modules,
         manuals,
@@ -275,11 +278,7 @@ impl Renderer<'_> {
 
     /// The prefix that reaches the document root from the page being rendered.
     fn root(&self) -> String {
-        let Some(ctx) = self.parser.ctx.item else {
-            return String::new();
-        };
-        let via = self.parser.topref(ctx);
-        let item = self.parser.item(via);
+        let item = self.parser.item(self.parser.topref(self.page));
         if matches!(item.page(), Some(Page::Landing | Page::Search)) {
             String::new()
         } else {
@@ -409,10 +408,10 @@ impl Renderer<'_> {
     }
 
     /// Type names, resolved to links where they resolve, joined for a human.
-    fn types_html(&mut self, types: &[String]) -> String {
+    fn types_html(&mut self, types: &[String], at: &Context) -> String {
         let mut resolved: Vec<String> = Vec::new();
         for name in types {
-            let found = self.parser.resolve_ref(name);
+            let found = self.parser.resolve_ref(name, at);
             let body = match found {
                 Some(found) => format!("<a href=\"{}\">{name}</a>", self.href(found)),
                 None => name.clone(),
@@ -445,7 +444,7 @@ impl Renderer<'_> {
     }
 
     fn frame_open(&mut self, topref: ItemId, out: &mut Lines) {
-        self.parser.focus(topref);
+        self.page = topref;
         let root = self.root();
 
         let page_title = if self.parser.item(topref).kind == Kind::Manual {
@@ -703,7 +702,7 @@ impl Renderer<'_> {
         }
     }
 
-    /// The sidebar links for the root prefix of the page currently focused.
+    /// The sidebar links for the root prefix of the page being rendered.
     fn render_sidebar_links(&self) -> SidebarLinks {
         let line = |id: ItemId, label: &str| {
             let href = self.href(id);
@@ -742,15 +741,16 @@ impl Renderer<'_> {
 
     fn manual(&mut self, topref: ItemId, out: &mut Lines) {
         out.push("<div class=\"manual\">");
+        // A manual section's markdown resolves against the page, where a class
+        // collection's resolves against itself.
+        let at = self.parser.context(topref);
         if !self.parser.item(topref).content.is_empty() {
-            self.parser.resolve_item_content(topref);
+            self.parser.resolve_item_content(topref, &at);
             let content = &self.parser.item(topref).content;
             out.push(&self.content_html(content));
         }
         for sec in self.parser.item(topref).collections.clone() {
-            // The context stays on the manual page: a manual section's markdown resolves
-            // against the page, where a class collection's resolves against itself.
-            self.parser.resolve_item_content(sec);
+            self.parser.resolve_item_content(sec, &at);
             let item = self.parser.item(sec);
             let level = item.heading_level.unwrap_or(0);
             let (symbol, heading) = (item.symbol.clone(), item.heading.clone());
@@ -770,7 +770,7 @@ impl Renderer<'_> {
 
     fn classmod(&mut self, topref: ItemId, out: &mut Lines) {
         for col in self.parser.item(topref).collections.clone() {
-            self.parser.focus(col);
+            let at = self.parser.context(col);
             let item = self.parser.item(col);
             let (kind, symbol, heading) = (item.kind, item.symbol.clone(), item.heading.clone());
 
@@ -797,19 +797,19 @@ impl Renderer<'_> {
             out.push("<div class=\"inner\">");
 
             if kind == Kind::Class {
-                self.hierarchy(col, out);
+                self.hierarchy(col, &at, out);
             }
 
-            self.parser.resolve_item_content(col);
+            self.parser.resolve_item_content(col, &at);
             if !self.parser.item(col).content.is_empty() {
                 let content = &self.parser.item(col).content;
                 out.push(&self.content_html(content));
             }
 
             let columns = self.columns(col);
-            self.synopsis(col, &columns, out);
-            self.field_details(col, &columns, out);
-            self.function_details(col, &columns, out);
+            self.synopsis(col, &columns, &at, out);
+            self.field_details(col, &columns, &at, out);
+            self.function_details(col, &columns, &at, out);
 
             out.push("</div>");
             out.push("</div>");
@@ -826,7 +826,7 @@ impl Renderer<'_> {
         ))
     }
 
-    fn hierarchy(&mut self, col: ItemId, out: &mut Lines) {
+    fn hierarchy(&mut self, col: ItemId, at: &Context, out: &mut Lines) {
         let chain = self.parser.hierarchy(col);
         if chain.len() > 1 {
             out.push("<div class=\"hierarchy\">");
@@ -837,7 +837,7 @@ impl Renderer<'_> {
                     (self.parser.item(*cls).name.clone(), " self")
                 } else {
                     let name = self.parser.item(*cls).name.clone();
-                    (self.types_html(&[name]), "")
+                    (self.types_html(&[name], at), "")
                 };
                 let prefix = if n > 0 {
                     "&nbsp;".repeat((n - 1) * 6) + "&nbsp;\u{2514}\u{2500} "
@@ -859,7 +859,7 @@ impl Renderer<'_> {
                 .iter()
                 .map(|id| {
                     let name = self.parser.item(*id).name.clone();
-                    self.types_html(&[name])
+                    self.types_html(&[name], at)
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
@@ -915,7 +915,7 @@ impl Renderer<'_> {
         columns
     }
 
-    fn synopsis(&mut self, col: ItemId, columns: &Columns, out: &mut Lines) {
+    fn synopsis(&mut self, col: ItemId, columns: &Columns, at: &Context, out: &mut Lines) {
         let fields = self.parser.item(col).fields.clone();
         let functions = self.parser.item(col).functions.clone();
         if fields.is_empty() && functions.is_empty() {
@@ -962,7 +962,7 @@ impl Renderer<'_> {
                 let mut nmeta = columns.fields_meta;
                 let types = self.parser.item(id).types.clone();
                 if !types.is_empty() {
-                    let html = self.types_html(&types);
+                    let html = self.types_html(&types, at);
                     out.line(format_args!("<td class=\"meta types\">{html}</td>"));
                 } else if columns.fields_has_type {
                     out.push("<td class=\"meta\"></td>");
@@ -976,9 +976,9 @@ impl Renderer<'_> {
                     out.push("<td class=\"meta\"></td>");
                 }
                 let html = if columns.fields_compact {
-                    self.synopsis_whole(id)
+                    self.synopsis_whole(id, at)
                 } else {
-                    self.synopsis_first_sentence(id)
+                    self.synopsis_first_sentence(id, at)
                 };
                 if !html.is_empty() {
                     out.line(format_args!("<td class=\"doc\">{html}</td>"));
@@ -1046,9 +1046,9 @@ impl Renderer<'_> {
                     out.push("<td class=\"meta\"></td>");
                 }
                 let html = if columns.functions_compact {
-                    self.synopsis_whole(id)
+                    self.synopsis_whole(id, at)
                 } else {
-                    self.synopsis_first_sentence(id)
+                    self.synopsis_first_sentence(id, at)
                 };
                 out.line(format_args!("<td class=\"doc\">{html}</td>"));
                 out.push("</tr>");
@@ -1059,8 +1059,8 @@ impl Renderer<'_> {
     }
 
     /// A synopsis cell of a row that has a detail box below it: the first sentence.
-    fn synopsis_first_sentence(&mut self, id: ItemId) -> String {
-        self.parser.resolve_item_content(id);
+    fn synopsis_first_sentence(&mut self, id: ItemId, at: &Context) -> String {
+        self.parser.resolve_item_content(id, at);
         let first = self
             .parser
             .peek_first_sentence(&self.parser.item(id).content);
@@ -1070,8 +1070,8 @@ impl Renderer<'_> {
     /// A synopsis cell of a compact row, which has no detail box to hold the rest: the
     /// whole documentation, with a deprecated element's leading Deprecated box unboxed to
     /// its explanation -- the marker in the name cell already says it is deprecated.
-    fn synopsis_whole(&mut self, id: ItemId) -> String {
-        self.parser.resolve_item_content(id);
+    fn synopsis_whole(&mut self, id: ItemId, at: &Context) -> String {
+        self.parser.resolve_item_content(id, at);
         let item = self.parser.item(id);
         match (&item.flags.deprecated, item.content.0.split_first()) {
             (Some(_), Some((Fragment::Admonition { content, .. }, rest))) => {
@@ -1103,7 +1103,7 @@ impl Renderer<'_> {
         }
     }
 
-    fn field_details(&mut self, col: ItemId, columns: &Columns, out: &mut Lines) {
+    fn field_details(&mut self, col: ItemId, columns: &Columns, at: &Context, out: &mut Lines) {
         let fields = self.parser.item(col).fields.clone();
         if fields.is_empty() || columns.fields_compact {
             return;
@@ -1125,7 +1125,7 @@ impl Renderer<'_> {
             ));
             let types = self.parser.item(id).types.clone();
             if !types.is_empty() {
-                let html = self.types_html(&types);
+                let html = self.types_html(&types, at);
                 out.line(format_args!("<span class=\"tag type\">{html}</span>"));
             }
             if let Some(meta) = self.parser.item(id).meta.clone().filter(|m| !m.is_empty()) {
@@ -1137,7 +1137,7 @@ impl Renderer<'_> {
             out.push(&self.permalink(&name));
             out.push("</dt>");
             out.push("<dd>");
-            self.parser.resolve_item_content(id);
+            self.parser.resolve_item_content(id, at);
             let content = &self.parser.item(id).content;
             out.push(&self.content_html(content));
             out.push("</dd>");
@@ -1145,7 +1145,7 @@ impl Renderer<'_> {
         out.push("</dl>");
     }
 
-    fn function_details(&mut self, col: ItemId, columns: &Columns, out: &mut Lines) {
+    fn function_details(&mut self, col: ItemId, columns: &Columns, at: &Context, out: &mut Lines) {
         let functions = self.parser.item(col).functions.clone();
         if functions.is_empty() || columns.functions_compact {
             return;
@@ -1179,7 +1179,7 @@ impl Renderer<'_> {
             out.push(&self.permalink(&name));
             out.push("</dt>");
             out.push("<dd>");
-            self.parser.resolve_item_content(id);
+            self.parser.resolve_item_content(id, at);
             let content = &self.parser.item(id).content;
             out.push(&self.content_html(content));
 
@@ -1197,10 +1197,10 @@ impl Renderer<'_> {
                         "<td class=\"name\"><var>{}</var></td>",
                         param.name
                     ));
-                    let types = self.types_html(&param.types);
+                    let types = self.types_html(&param.types, at);
                     out.line(format_args!("<td class=\"types\">({types})</td>"));
                     let mut content = param.content.clone();
-                    self.parser.resolve_content(&mut content);
+                    self.parser.resolve_content(&mut content, at);
                     let html = self.content_html(&content);
                     out.line(format_args!("<td class=\"doc\">{html}</td>"));
                     out.push("</tr>");
@@ -1217,10 +1217,10 @@ impl Renderer<'_> {
                     if returns.len() > 1 {
                         out.line(format_args!("<td class=\"name\">{}.</td>", n + 1));
                     }
-                    let types = self.types_html(&ret.types);
+                    let types = self.types_html(&ret.types, at);
                     out.line(format_args!("<td class=\"types\">({types})</td>"));
                     let mut content = ret.content.clone();
-                    self.parser.resolve_content(&mut content);
+                    self.parser.resolve_content(&mut content, at);
                     let html = self.content_html(&content);
                     out.line(format_args!("<td class=\"doc\">{html}</td>"));
                     out.push("</tr>");
@@ -1254,7 +1254,8 @@ impl Renderer<'_> {
     }
 
     fn search_index(&mut self) -> String {
-        self.parser.focus(self.search);
+        self.page = self.search;
+        let at = self.parser.context(self.search);
         let mut lines = Lines::new();
         lines.push("var docs = [");
         for kind in [
@@ -1266,15 +1267,15 @@ impl Renderer<'_> {
         ] {
             let ids = self.parser.of_kind(kind).to_vec();
             for id in ids {
-                lines.push(&self.search_entry(id, kind));
+                lines.push(&self.search_entry(id, kind, &at));
             }
         }
         lines.push("];");
         lines.finish()
     }
 
-    fn search_entry(&mut self, id: ItemId, kind: Kind) -> String {
-        self.parser.resolve_item_content(id);
+    fn search_entry(&mut self, id: ItemId, kind: Kind, at: &Context) -> String {
+        self.parser.resolve_item_content(id, at);
         let href = self.href(id);
         let content = &self.parser.item(id).content;
         let mut text = self.content_text(content);

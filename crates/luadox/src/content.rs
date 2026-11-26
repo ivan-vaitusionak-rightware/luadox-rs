@@ -12,7 +12,7 @@ use std::path::Path;
 
 use crate::diag::Category;
 use crate::ir::{AdmonitionLevel, Content, Fragment, ItemId, Markdown, Param, RawLine, Returned};
-use crate::parse::{Parser, RefStyle};
+use crate::parse::{Context, Parser, RefStyle};
 use crate::tags::{self, Tag};
 use crate::util;
 
@@ -36,10 +36,11 @@ struct Open {
 impl Parser {
     /// Parses a documentation block into content, pulling out `@tparam` and `@treturn`.
     ///
-    /// `ctx.item` must already name the element the block documents: `@see` and an
-    /// admonition's title resolve here, relative to it, while everything else resolves
-    /// later against whatever the renderer is rendering under.
-    pub fn parse_raw_content(&mut self, lines: &[RawLine]) -> Parsed {
+    /// `at` is the element the block documents: `@see` and an admonition's title resolve
+    /// here, relative to it, while everything else resolves later against whatever the
+    /// renderer is rendering under. A report points at the line being read.
+    pub fn parse_raw_content(&mut self, lines: &[RawLine], at: &Context) -> Parsed {
+        let mut ctx = at.clone();
         // Bodies are addressed by index while the block is open, so a nested tag can fill
         // its own without anything holding two mutable borrows.
         let mut bodies: Vec<Content> = vec![Content::default()];
@@ -60,7 +61,7 @@ impl Parser {
         // The sentinel is one empty line past the end, which closes every open tag.
         for raw in lines.iter().map(Some).chain(std::iter::once(None)) {
             let is_sentinel = raw.is_none();
-            self.ctx.line = raw.map(RawLine::line);
+            ctx.line = raw.map(RawLine::line);
 
             let (text, tag) = match raw {
                 None => (String::new(), None),
@@ -68,11 +69,10 @@ impl Parser {
                     let parsed = match tags::parse_plain(text) {
                         Ok(tags) => tags,
                         Err(err) => {
-                            let file = self.ctx.file.clone();
                             self.diagnostics.add(
                                 Category::Structure,
                                 err.to_string(),
-                                file.as_deref(),
+                                ctx.file.as_deref(),
                                 Some(*line),
                             );
                             Vec::new()
@@ -143,7 +143,7 @@ impl Parser {
                 }
                 dedent = None;
                 if let Some(snippet) = snippet {
-                    self.read_snippet(&mut bodies, parent, &snippet);
+                    self.read_snippet(&mut bodies, parent, &snippet, &ctx);
                 }
                 continue;
             }
@@ -152,7 +152,7 @@ impl Parser {
                 let title = title
                     .map(str::to_string)
                     .unwrap_or_else(|| title_case(level.as_str()));
-                let title = self.resolve_text(&title);
+                let title = self.resolve_text(&title, &ctx);
                 if let Some(content) = bodies.get_mut(parent) {
                     content.push(Fragment::Admonition {
                         level,
@@ -206,21 +206,20 @@ impl Parser {
                 // A manual page's tags are only read here, so `@since` stamps the section
                 // being assembled, by the same rule as a source element's.
                 Tag::Since(version) => {
-                    let Some(id) = self.ctx.item else { continue };
+                    let Some(id) = ctx.item else { continue };
                     if let Err(refused) = self.item_mut(id).flags.stamp_since(version.clone()) {
-                        let (file, line) = (self.ctx.file.clone(), self.ctx.line);
                         self.diagnostics.add(
                             Category::Structure,
                             refused.to_string(),
-                            file.as_deref(),
-                            line,
+                            ctx.file.as_deref(),
+                            ctx.line,
                         );
                     }
                 }
                 Tag::See(names) => {
                     let mut refs = Vec::new();
                     for name in names.clone() {
-                        if let Some(found) = self.resolve_ref(&name) {
+                        if let Some(found) = self.resolve_ref(&name, &ctx) {
                             refs.push(self.see_ref(found));
                         }
                     }
@@ -230,12 +229,11 @@ impl Parser {
                 }
                 other => {
                     let name = other.reported_name().to_string();
-                    let (file, line) = (self.ctx.file.clone(), self.ctx.line);
                     self.diagnostics.add(
                         Category::Structure,
                         format!("unknown tag @{name} or missing arguments"),
-                        file.as_deref(),
-                        line,
+                        ctx.file.as_deref(),
+                        ctx.line,
                     );
                 }
             }
@@ -274,7 +272,7 @@ impl Parser {
         }
     }
 
-    fn read_snippet(&mut self, bodies: &mut [Content], parent: usize, snippet: &str) {
+    fn read_snippet(&mut self, bodies: &mut [Content], parent: usize, snippet: &str, at: &Context) {
         let dir = self.settings.snippet_path.clone();
         let problem = match dir {
             None => Some("no snippet_path configured".to_string()),
@@ -295,12 +293,11 @@ impl Parser {
             }
         };
         let Some(problem) = problem else { return };
-        let (file, line) = (self.ctx.file.clone(), self.ctx.line);
         self.diagnostics.add(
             Category::Snippets,
             format!("cannot read snippet \"{snippet}\": {problem}"),
-            file.as_deref(),
-            line,
+            at.file.as_deref(),
+            at.line,
         );
         // Keep the omission visible, so an allowed `snippets` category cannot publish an
         // empty code block.
@@ -313,14 +310,14 @@ impl Parser {
 
     /// Replaces `` `name` `` and `@{name}` with markdown links whose target is
     /// `luadox:<id>`, which the renderer turns into a real href.
-    pub fn resolve_text(&mut self, text: &str) -> String {
-        let text = self.resolve_backtick_refs(text);
-        self.resolve_brace_refs(&text)
+    pub fn resolve_text(&mut self, text: &str, at: &Context) -> String {
+        let text = self.resolve_backtick_refs(text, at);
+        self.resolve_brace_refs(&text, at)
     }
 
     /// `` `name` `` -- a backtick, a name with neither space nor backtick in it, a
     /// backtick. An opening backtick preceded by another is part of a code fence.
-    fn resolve_backtick_refs(&mut self, text: &str) -> String {
+    fn resolve_backtick_refs(&mut self, text: &str, at: &Context) -> String {
         let chars: Vec<char> = text.chars().collect();
         let mut out = String::with_capacity(text.len());
         let mut i = 0usize;
@@ -346,7 +343,7 @@ impl Parser {
                 i += 1;
                 continue;
             }
-            match self.resolve_ref(&name) {
+            match self.resolve_ref(&name, at) {
                 Some(found) => out.push_str(&self.ref_markdown(found, Some(&name), RefStyle::Code)),
                 None => {
                     out.push('`');
@@ -361,7 +358,7 @@ impl Parser {
 
     /// `@{name}` and `@{name|text}`, either optionally wrapped in backticks. The
     /// backticks are consumed: the link carries the code styling itself.
-    fn resolve_brace_refs(&mut self, text: &str) -> String {
+    fn resolve_brace_refs(&mut self, text: &str, at: &Context) -> String {
         let chars: Vec<char> = text.chars().collect();
         let mut out = String::with_capacity(text.len());
         let mut i = 0usize;
@@ -371,16 +368,17 @@ impl Parser {
             } else {
                 RefStyle::Plain
             };
-            let at = match style {
+            let sigil = match style {
                 RefStyle::Code => i + 1,
                 RefStyle::Plain => i,
             };
-            if !(matches!(chars.get(at), Some('@')) && matches!(chars.get(at + 1), Some('{'))) {
+            if !(matches!(chars.get(sigil), Some('@')) && matches!(chars.get(sigil + 1), Some('{')))
+            {
                 out.push(here);
                 i += 1;
                 continue;
             }
-            let mut j = at + 2;
+            let mut j = sigil + 2;
             let mut name = String::new();
             while let Some(&c) = chars.get(j) {
                 if c == '}' || c == '|' {
@@ -411,15 +409,14 @@ impl Parser {
             if style == RefStyle::Code && matches!(chars.get(j), Some('`')) {
                 j += 1;
             }
-            match self.resolve_ref(&name) {
+            match self.resolve_ref(&name, at) {
                 Some(found) => out.push_str(&self.ref_markdown(found, label.as_deref(), style)),
                 None => {
-                    let (file, line) = (self.ctx.file.clone(), self.ctx.line);
                     self.diagnostics.add(
                         Category::References,
                         format!("reference \"{name}\" could not be resolved"),
-                        file.as_deref(),
-                        line,
+                        at.file.as_deref(),
+                        at.line,
                     );
                     out.push_str(label.as_deref().unwrap_or(&name));
                 }
@@ -429,16 +426,16 @@ impl Parser {
         out
     }
 
-    /// Resolves every reference still pending in a content tree, against `ctx.item`.
-    /// This is the Python's deferred `Markdown.get()` made into a pass.
-    pub fn resolve_content(&mut self, content: &mut Content) {
+    /// Resolves every reference still pending in a content tree. This is the Python's
+    /// deferred `Markdown.get()` made into a pass.
+    pub fn resolve_content(&mut self, content: &mut Content, at: &Context) {
         for index in 0..content.0.len() {
             match content.0.get_mut(index) {
                 Some(Fragment::Markdown(md)) => {
                     let Markdown::Pending(lines) = md else {
                         continue;
                     };
-                    let resolved = self.resolve_text(&lines.join("\n"));
+                    let resolved = self.resolve_text(&lines.join("\n"), at);
                     *md = Markdown::Resolved(resolved);
                 }
                 Some(Fragment::Admonition { .. }) => {
@@ -447,7 +444,7 @@ impl Parser {
                         continue;
                     };
                     let mut taken = std::mem::take(body);
-                    self.resolve_content(&mut taken);
+                    self.resolve_content(&mut taken, at);
                     if let Some(Fragment::Admonition { content: body, .. }) =
                         content.0.get_mut(index)
                     {
@@ -476,11 +473,11 @@ impl Parser {
     /// The first sentence of a content tree, resolved and removed from it. A leading
     /// fragment that is not markdown yields nothing, which is how a section that opens
     /// with an admonition keeps its own name as its heading.
-    pub fn take_first_sentence(&mut self, content: &mut Content) -> String {
+    pub fn take_first_sentence(&mut self, content: &mut Content, at: &Context) -> String {
         let resolved = match content.0.first() {
             Some(Fragment::Markdown(Markdown::Resolved(text))) => Cow::Borrowed(text.as_str()),
             Some(Fragment::Markdown(Markdown::Pending(lines))) => {
-                Cow::Owned(self.resolve_text(&lines.join("\n")))
+                Cow::Owned(self.resolve_text(&lines.join("\n"), at))
             }
             _ => return String::new(),
         };

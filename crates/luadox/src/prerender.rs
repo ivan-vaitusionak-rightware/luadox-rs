@@ -8,7 +8,7 @@ use crate::content::{self, Parsed};
 use crate::diag::Category;
 use crate::ir::{AdmonitionLevel, Content, Fragment, ItemId, Kind, Member};
 use crate::markdown::RowContent;
-use crate::parse::Parser;
+use crate::parse::{Context, Parser};
 
 /// Prepares every page for rendering and returns them in render order: classes, then
 /// manual pages, then modules, each group by symbol.
@@ -48,8 +48,7 @@ pub fn process(parser: &mut Parser) -> Vec<ItemId> {
 fn classmod(parser: &mut Parser, topref: ItemId) {
     let mut has_content = false;
     for colref in parser.collections_for(topref) {
-        parser.focus(colref);
-        let parsed = parse_block(parser, colref);
+        let (parsed, at) = parse_block(parser, colref);
         let mut content = parsed.content;
 
         // A class or a module is its own first collection and is titled by its symbol.
@@ -59,7 +58,7 @@ fn classmod(parser: &mut Parser, topref: ItemId) {
         let heading = if matches!(kind, Kind::Class | Kind::Module) {
             parser.item(colref).symbol.clone()
         } else {
-            let first = parser.take_first_sentence(&mut content);
+            let first = parser.take_first_sentence(&mut content, &at);
             let first = first.trim().to_string();
             if first.is_empty() {
                 parser.item(colref).name.clone()
@@ -84,8 +83,7 @@ fn classmod(parser: &mut Parser, topref: ItemId) {
             || !fields.is_empty();
 
         for id in fields {
-            parser.focus(id);
-            let parsed = parse_block(parser, id);
+            let (parsed, _) = parse_block(parser, id);
             let item = parser.item(id);
             let title = item.flags.display.clone().unwrap_or_else(|| {
                 if fullnames {
@@ -114,8 +112,7 @@ fn classmod(parser: &mut Parser, topref: ItemId) {
         }
 
         for id in functions {
-            parser.focus(id);
-            let parsed = parse_block(parser, id);
+            let (parsed, at) = parse_block(parser, id);
             let args = parser.item(id).args.clone();
             let params = content::params_for(parser, id, &parsed, &args);
             let title = parser.item(id).display.clone();
@@ -126,7 +123,7 @@ fn classmod(parser: &mut Parser, topref: ItemId) {
                 .flags
                 .meta
                 .clone()
-                .map(|meta| parser.resolve_text(&meta));
+                .map(|meta| parser.resolve_text(&meta, &at));
             {
                 let item = parser.item_mut(id);
                 item.title = title;
@@ -150,19 +147,17 @@ fn classmod(parser: &mut Parser, topref: ItemId) {
 
 fn manual(parser: &mut Parser, topref: ItemId) {
     if !parser.item(topref).raw_content.is_empty() {
-        parser.focus(topref);
-        let parsed = parse_block(parser, topref);
+        let (parsed, at) = parse_block(parser, topref);
         let heading = parser.item(topref).heading.clone();
-        let heading = parser.resolve_text(&heading);
+        let heading = parser.resolve_text(&heading, &at);
         let item = parser.item_mut(topref);
         item.content = parsed.content;
         item.heading = heading;
     }
     for colref in parser.collections_for(topref) {
-        parser.focus(colref);
-        let parsed = parse_block(parser, colref);
+        let (parsed, at) = parse_block(parser, colref);
         let heading = parser.item(colref).heading.clone();
-        let heading = parser.resolve_text(&heading);
+        let heading = parser.resolve_text(&heading, &at);
         {
             let item = parser.item_mut(colref);
             item.heading = heading;
@@ -206,11 +201,15 @@ fn fit_to_row(parser: &mut Parser, id: ItemId, compact: &[Member], member: Membe
     }
 }
 
-fn parse_block(parser: &mut Parser, id: ItemId) -> Parsed {
+/// Reads an element's block against the element. Returns what it turned into, and the
+/// context the block leaves behind -- the element with no line -- which is what a
+/// heading or a `@meta` read afterwards resolves against.
+fn parse_block(parser: &mut Parser, id: ItemId) -> (Parsed, Context) {
+    let at = parser.context(id);
     let raw = std::mem::take(&mut parser.item_mut(id).raw_content);
-    let parsed = parser.parse_raw_content(&raw);
+    let parsed = parser.parse_raw_content(&raw, &at);
     parser.item_mut(id).raw_content = raw;
-    parsed
+    (parsed, at.without_line())
 }
 
 /// Renders a `@deprecated` flag as a leading admonition, so every renderer shows it
