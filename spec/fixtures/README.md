@@ -1,6 +1,7 @@
 # Renderer fixtures
 
-Sixteen minimal Lua (and one Markdown) inputs, each written to exercise one rule from
+Thirty-one minimal Lua inputs (four with a Markdown manual page), each written to
+exercise one rule from
 [`../luals.md`](../luals.md) or [`../html.md`](../html.md), with the expected output for
 it checked in beside it. `python spec/run.py` renders every fixture and compares.
 

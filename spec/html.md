@@ -3,11 +3,13 @@
 What `luadox -r html` writes, rule by rule, so Phase 4 can be implemented against this
 document instead of against `render/html.py`.
 
-**Authority.** The oracle is the clone at `<repo>/oracle` — `origin/luals-all` plus
-six patches. Every rule below was read out of `luadox/render/html.py` (843 lines)
-at that commit **and** confirmed against a fixture under `spec/fixtures/` or against the
-recorded corpus run in `_build/oracle/html`, except where marked *unverified*. Where this
-document and the oracle disagree, the oracle wins.
+**Authority.** The oracle is luadox 1.4.0, `NicStraussRW/luadox` at `3b9acaf`, plus the
+`--diagnostics-json` patch a comparison needs. The rules were first read out of
+`luadox/render/html.py` at an earlier integration branch and confirmed against a fixture
+under `spec/fixtures/` or against the recorded corpus run in `_build/oracle/html`; the
+1.4.0 changes were read out of the diff to that release and confirmed against fixtures.
+Rules not exercised are marked *unverified*. Where this document and the oracle disagree,
+the oracle wins.
 
 **Scope.** The renderer only: the IR it is handed is the Phase 2 contract. §12 lists what
 could not be pinned down.

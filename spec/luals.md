@@ -3,15 +3,14 @@
 What `luadox -r luals` writes, rule by rule, so Phase 3 can be implemented against this
 document instead of against `render/luals.py`.
 
-**Authority.** The oracle is the clone at `<repo>/oracle` — `origin/luals-all` plus
-six patches. Every rule below was read
-out of `luadox/render/luals.py` (422 lines) at that commit **and** confirmed against a
-fixture under `spec/fixtures/`, except where the rule is marked *unverified*. Where this
-document and the oracle disagree, the oracle wins and this document is wrong — say so
-rather than matching the document.
+**Authority.** The oracle is luadox 1.4.0, `NicStraussRW/luadox` at `3b9acaf`, plus the
+`--diagnostics-json` patch a comparison needs. Every rule below was read out of
+`luadox/render/luals.py` (530 lines) at that commit **and** confirmed against a fixture
+under `spec/fixtures/`, except where the rule is marked *unverified*. Where this document
+and the oracle disagree, the oracle wins and this document is wrong — say so rather than
+matching the document.
 
-**The oracle moves.** It gained a sixth patch during the writing of this spec. The
-fixtures record the commit they were generated from in
+**The oracle moves.** The fixtures record the commit they were generated from in
 `spec/fixtures/expected/provenance.json`; check it before trusting a byte here.
 
 **Scope.** This is the renderer only. It takes the IR the prerender stage produces and

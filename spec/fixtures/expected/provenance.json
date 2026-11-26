@@ -21,9 +21,11 @@
     "conflicts",
     "deprecated_since",
     "enum",
+    "enum_nested",
     "explicit_module",
     "fields_edge",
     "inherits_multi",
+    "luals_callables",
     "luals_config",
     "manual",
     "manual_pages",
@@ -36,6 +38,8 @@
     "naming",
     "naming_edge",
     "nested_table",
+    "section_members",
+    "since_rules",
     "tags_edge",
     "types",
     "within_order",
@@ -45,6 +49,6 @@
     "assets_version": "kept verbatim; normalise ?<hex> to ?ASSETS_VERSION on both sides before comparing a candidate implementation",
     "newlines": "every rendered file is copied with its line endings reduced to LF; the oracle writes CRLF on Windows and its byte-read default templates add a second CR, so its raw bytes are a property of the host (see spec/html.md, \"Line endings\")"
   },
-  "oracle_commit": "a35e6095e2b882940a7d3987956d0f298160f45b",
+  "oracle_commit": "3b9acafd22af9998f1def7d065d40e664cfa9df6",
   "oracle_dirty": false
 }
