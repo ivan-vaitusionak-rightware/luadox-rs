@@ -46,6 +46,8 @@ The configuration file is the one the Python tool reads; see the
 - Output does not depend on the machine: files are read in sorted order and mime types come
   from a fixed table.
 - A field value spanning several lines is kept rather than dropped.
+- A doc line indented four or more spaces past the line it continues is a code block, as
+  CommonMark has it: the Python switches indented code blocks off, which comrak cannot.
 - Whether an undocumented assignment sits at the top level of the file, and so can be a
   section member, comes from the parse tree: a one-line `do ... end` or a keyword inside a
   long string does not miscount it.
