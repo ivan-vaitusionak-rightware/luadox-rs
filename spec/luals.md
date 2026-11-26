@@ -148,6 +148,7 @@ renderer, which is the shortest description of §7.
 | `topref.flags['inherits']` | parents (§6) |
 | `topref.collections` | the emission order of members (§3.2) |
 | `col.heading`, `col.content`, `col.name` | a `@table`'s doc comment and name (§3.4) |
+| `col.flags['enum']`, `ref.value` | the `---@enum` form and each member's value (§3.6) |
 | `col.fields`, `col.functions` | members, in that order (§3.2) |
 | `ref.content`, `ref.meta`, `ref.types` | a field's doc comment and type (§4.1) |
 | `ref.symbol`, `ref.name`, `ref.scope` | a field's assignment target (§4.1) |
@@ -157,11 +158,8 @@ renderer, which is the shortest description of §7.
 | `parser.diagnostics` | the two categories this renderer raises (§8) |
 | `config` | `[luals] globals`, `mixin_suffix`, `mixin_doc_phrase`; `project.title`/`name` |
 
-Note what is **not** there: `ref.value`, `ref.display`, `ref.title`, `col.compact`,
-`col.level`, `flags['since']`, `flags['deprecated']`, `flags['enum']`,
-`flags['fullnames']`, `flags['order']`. The comment on `FieldRef.value` in
-`reference.py` claims it exists for "the luals renderer's `@enum` emission" — at the
-pinned oracle **there is no such emission** and the field is unread here (§7.1).
+Note what is **not** there: `ref.display`, `ref.title`, `col.compact`, `col.level`,
+`flags['since']`, `flags['deprecated']`, `flags['fullnames']`, `flags['order']`.
 
 ---
 
@@ -203,7 +201,7 @@ and the `, ` between names appear only when there is at least one parent.
 
 Then, for each entry of `topref.collections` in order:
 
-- a `TableRef` → the table block of §3.4;
+- a `TableRef` → the table block of §3.4, or the enum block of §3.6 for an `@enum`;
 - anything else (the class's own self-collection, and every `@section`) → its members
   emitted directly, with no heading, no marker and nothing to say which collection they
   came from (§3.5).
@@ -270,6 +268,34 @@ The `default_type` argument is `'any'` at every call site.
 > `xrefs`: the field `Link.target` is emitted before the function `Link.get`, though the
 > function is declared first in the source.
 
+### LS-3.6 An `@enum` collection
+
+LuaLS's native `---@enum`, in place of §3.4's `---@class`:
+
+```
+<doc comment>                                ← heading first, then content (§4.3)
+---@enum <col.name>
+<col.name> = {
+    <member doc comment>                     ← §4.3, every line indented four spaces
+    <ref.symbol> = <ref.value or nil>,
+    …
+}
+                                             ← one empty line
+<functions>                                  ← §4.2, after the literal
+```
+
+The annotation precedes a table literal whose keys are the members, so the language server
+treats membership as closed: an undefined member, or a value that is not one of the enum's
+where the enum is expected, is reported. A member is its bare `symbol` with the literal its
+assignment captured, and a trailing comma. One with no captured value, which
+`validate_enums` already reported, is still emitted, as `<symbol> = nil`: the file is never
+executed, and LuaLS keeps the key, so leaving it out would turn correct uses into undefined
+fields.
+
+> `enum`: `FocusScope.Hex = 0x10` in the source becomes `    Hex = 0x10,` inside the
+> literal, under `    ---A hexadecimal value.`; the non-integer `Text = "no",` is kept as
+> written.
+
 ---
 
 ## 4. Members
@@ -328,6 +354,10 @@ function <symbol>(<names>) end
 - **With no `@treturn` at all, exactly one `---@return any` is emitted.** The renderer
   never emits a zero-return function, because an empty body would make the language
   server infer `nil` and reject `local x = obj:create()`.
+- When the path before the last `.` or `:` of the definition names an `@enum`, the
+  definition is preceded by `---@diagnostic disable-next-line: inject-field`: LuaLS reports
+  `inject-field` for any function added to an `---@enum` table, wherever it is defined,
+  though the function still resolves with its annotations.
 - The definition line uses `ref.symbol`, so a method keeps its colon
   (`function Widget:move(x, y) end`) and a function written as `Shell.make` keeps its
   dot even when it is emitted inside another class's block.
@@ -499,21 +529,8 @@ except the one marked *unverified*.
 
 ### LS-7.1 `---@enum`
 
-**The pinned oracle never emits `---@enum`.** An `@enum` table is a `TableRef` like any
-other, so it is emitted by §3.4 as `---@class` plus one `---@type any` field per member,
-each assigned `nil`. The member's literal value — which the parser captured and the html
-renderer prints — is dropped.
-
-A native `---@enum` emission exists on the fork, in commit `78ba620` *luals: emit @enum
-tables as a closed ---@enum*, which is reachable from `origin/luals-tags-staging` and
-`origin/pr4-review`. It is not an ancestor of the oracle. See §10.
-
-> `enum`: `FocusScope.Hex = 0x10` in the source becomes
-> ```
-> ---A hexadecimal value.
-> ---@type any
-> FocusScope.Hex = nil
-> ```
+Emitted since luadox 1.4.0 (§3.6). Before it, an `@enum` was a `---@class` with one
+`---@type any` member per value, each assigned `nil`, and the values were dropped.
 
 ### LS-7.2 `---@deprecated`
 
@@ -547,7 +564,8 @@ and ignored here.
 | `@meta` on a *function* | `_emit_field` appends `*<meta>*`; `_emit_function` does not, so a function's `@meta` is dropped where the html renderer shows it (*unverified*: the fixtures only put `@meta` on a field) |
 
 **There are no type aliases in the output at all.** The renderer emits `---@meta`,
-`---@class`, `---@type`, `---@param` and `---@return`, and nothing else. `---@alias`,
+`---@class`, `---@enum`, `---@type`, `---@param`, `---@return` and the `inject-field`
+`---@diagnostic` line of §4.2, and nothing else. `---@alias`,
 `---@field`, `---@overload`, `---@generic`, `---@operator`, `---@nodiscard` and
 `---@package` never appear. In particular a class's members are emitted as *assignments*
 (`Widget.label = nil`) rather than as `---@field` lines on the class.

@@ -75,23 +75,16 @@ function naming_edge.Widget.util() end
 function naming_edge.sec_fn() end
 
 ---An enum
----@class naming_edge.Color
-naming_edge.Color = {}
-
----Red.
----@type any
-naming_edge.Color.RED = nil
-
----Green.
----@type any
-naming_edge.Color.GREEN = nil
-
----Not an integer.
----@type any
-naming_edge.Color.BLUE = nil
-
----@type any
-naming_edge.Color.UNDOCUMENTED = nil
+---@enum naming_edge.Color
+naming_edge.Color = {
+    ---Red.
+    RED = 1,
+    ---Green.
+    GREEN = 2,
+    ---Not an integer.
+    BLUE = "blue",
+    UNDOCUMENTED = 4,
+}
 
 ---A nested table
 ---@class naming_edge.outer

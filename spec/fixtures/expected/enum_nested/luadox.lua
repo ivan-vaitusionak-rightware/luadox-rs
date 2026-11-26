@@ -6,21 +6,19 @@
 ---Converts a mode to its name.
 ---@param mode Mode The mode.
 ---@return string # The name.
+---@diagnostic disable-next-line: inject-field
 function Mode.name(mode) end
 
 ---A closed enumeration that also carries a function and a nested table
----@class Mode
-Mode = {}
-
----The first mode.
----@type any
-Mode.First = nil
-
----**Deprecated**
----Use First.
----The second mode.
----@type any
-Mode.Second = nil
+---@enum Mode
+Mode = {
+    ---The first mode.
+    First = 1,
+    ---**Deprecated**
+    ---Use First.
+    ---The second mode.
+    Second = 2,
+}
 
 ---A nested table, which an enum cannot hold
 ---@class Mode.Extra

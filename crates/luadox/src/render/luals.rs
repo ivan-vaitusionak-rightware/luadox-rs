@@ -57,10 +57,15 @@ const DEFAULT_FIELD_TYPE: &str = "any";
 /// generating different headers would be a difference in output.
 const LUADOX_VERSION: &str = "1.4.0";
 
+/// How far an `---@enum` member is indented inside its table literal.
+const MEMBER_INDENT: &str = "    ";
+
 struct Renderer<'a> {
     parser: &'a mut Parser,
     lines: Vec<String>,
     classnames: HashSet<String>,
+    /// The names of every `@enum`, which a function defined on one is checked against.
+    enum_names: HashSet<String>,
     mixin_suffix: String,
     mixin_phrase: String,
 }
@@ -71,6 +76,11 @@ pub fn render(parser: &mut Parser, toprefs: &[ItemId]) -> Result<String, Error> 
         .filter(|id| parser.item(**id).kind == Kind::Class)
         .map(|id| parser.item(*id).name.clone())
         .collect();
+    let enum_names = parser
+        .of_kind(Kind::Enum)
+        .iter()
+        .map(|id| parser.item(*id).name.clone())
+        .collect();
     let mixin_suffix = parser.settings.luals.mixin_suffix.clone();
     let mixin_phrase = parser.settings.luals.mixin_doc_phrase.clone();
     let globals = parse_globals(&parser.settings.luals.globals)?;
@@ -79,6 +89,7 @@ pub fn render(parser: &mut Parser, toprefs: &[ItemId]) -> Result<String, Error> 
         parser,
         lines: Vec::new(),
         classnames,
+        enum_names,
         mixin_suffix,
         mixin_phrase,
     };
@@ -175,7 +186,7 @@ impl Renderer<'_> {
     fn emit_class(&mut self, topref: ItemId) {
         self.parser.focus(topref);
         let lines = self.content_lines(topref);
-        self.emit_doc(lines);
+        self.emit_doc(lines, "");
         let mut decl = format!("---@class {}", self.parser.item(topref).name);
         let parents = self.class_parents(topref);
         if !parents.is_empty() {
@@ -193,7 +204,7 @@ impl Renderer<'_> {
         // table, so its members are emitted as globals and its own doc comment is lost.
         if !self.parser.item(topref).implicit {
             let lines = self.content_lines(topref);
-            self.emit_doc(lines);
+            self.emit_doc(lines, "");
             self.out(format!("{} = {{}}", self.parser.item(topref).name));
             self.out("");
         }
@@ -222,7 +233,11 @@ impl Renderer<'_> {
             vec![strip_links(&heading)]
         };
         lines.extend(self.content_lines(col));
-        self.emit_doc(lines);
+        self.emit_doc(lines, "");
+        if self.parser.item(col).kind == Kind::Enum {
+            self.emit_enum(col);
+            return;
+        }
         // A table is modelled as a class so its name resolves in a type position and its
         // members can be accessed. A `@table` is not necessarily an integer enumeration,
         // so members default to the same permissive `any` as a class field.
@@ -231,6 +246,32 @@ impl Renderer<'_> {
         self.out(format!("{name} = {{}}"));
         self.out("");
         self.emit_members(col);
+    }
+
+    /// An `@enum` as LuaLS's native `---@enum`: the annotation precedes a table literal
+    /// whose keys are the members, so the language server treats membership as closed and
+    /// reports an undefined member, or a value that is not one of the enum's where the
+    /// enum is expected. Members keep their values and doc comments; functions follow.
+    fn emit_enum(&mut self, col: ItemId) {
+        let name = self.parser.item(col).name.clone();
+        self.out(format!("---@enum {name}"));
+        self.out(format!("{name} = {{"));
+        for id in self.parser.item(col).fields.clone() {
+            self.parser.focus(id);
+            let lines = self.content_lines(id);
+            self.emit_doc(lines, MEMBER_INDENT);
+            // A member with no parsed value, which `validate_enums` reported, stays as
+            // `Member = nil`: the file is never executed and LuaLS keeps the key, so
+            // leaving it out would turn correct uses into undefined fields.
+            let item = self.parser.item(id);
+            let value = item.value.as_deref().unwrap_or("nil");
+            self.out(format!("{MEMBER_INDENT}{} = {value},", item.symbol));
+        }
+        self.out("}");
+        self.out("");
+        for id in self.parser.item(col).functions.clone() {
+            self.emit_function(id);
+        }
     }
 
     fn emit_members(&mut self, col: ItemId) {
@@ -248,7 +289,7 @@ impl Renderer<'_> {
         if let Some(meta) = self.parser.item(id).meta.clone().filter(|m| !m.is_empty()) {
             lines.push(format!("*{}*", strip_links(&meta)));
         }
-        self.emit_doc(lines);
+        self.emit_doc(lines, "");
         let types = self.parser.item(id).types.clone();
         let typ = if types.is_empty() {
             DEFAULT_FIELD_TYPE.to_string()
@@ -264,7 +305,7 @@ impl Renderer<'_> {
     fn emit_function(&mut self, id: ItemId) {
         self.parser.focus(id);
         let lines = self.content_lines(id);
-        self.emit_doc(lines);
+        self.emit_doc(lines, "");
 
         let params = self.parser.item(id).params.clone();
         for param in &params {
@@ -303,6 +344,11 @@ impl Renderer<'_> {
         // `symbol` is the real source-level callable -- `Class:method`, `Class.func` or a
         // bare global -- so it produces the correct definition in every case.
         let symbol = self.parser.item(id).symbol.clone();
+        if owner_of(&symbol).is_some_and(|owner| self.enum_names.contains(owner)) {
+            // LuaLS reports `inject-field` for a function added to an `---@enum` table,
+            // wherever it is defined, though the function resolves with its annotations.
+            self.out("---@diagnostic disable-next-line: inject-field");
+        }
         self.out(format!("function {symbol}({}) end", names.join(", ")));
         self.out("");
     }
@@ -368,8 +414,8 @@ impl Renderer<'_> {
         text.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
-    /// Emits markdown as a `---` comment, trimming the blank lines around it.
-    fn emit_doc(&mut self, mut lines: Vec<String>) {
+    /// Emits markdown as a `---` comment at `indent`, trimming the blank lines around it.
+    fn emit_doc(&mut self, mut lines: Vec<String>, indent: &str) {
         while lines.first().is_some_and(|l| l.trim().is_empty()) {
             lines.remove(0);
         }
@@ -380,9 +426,9 @@ impl Renderer<'_> {
             // No wrapping, no escaping, no length limit: a content line goes through
             // byte for byte. A line already starting with `-` simply concatenates.
             if line.trim().is_empty() {
-                self.out("---");
+                self.out(format!("{indent}---"));
             } else {
-                self.out(format!("---{line}"));
+                self.out(format!("{indent}---{line}"));
             }
         }
     }
@@ -539,6 +585,15 @@ impl Renderer<'_> {
             .unwrap_or(self.lines.len());
         self.lines.splice(at..at, insert);
     }
+}
+
+/// The table a function is defined on: its path up to the last `.` or `:`, when an
+/// identifier follows it.
+fn owner_of(target: &str) -> Option<&str> {
+    let at = target.rfind(['.', ':'])?;
+    let (owner, name) = (target.get(..at)?, target.get(at + 1..)?);
+    let is_name = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_');
+    (!owner.is_empty() && is_name).then_some(owner)
 }
 
 /// `<name> = ` or `function <name>(` at the start of a line.
@@ -709,6 +764,14 @@ mod tests {
             parse_globals("a.b.c").ok(),
             Some(vec![("a.b.c".into(), "any".into())])
         );
+    }
+
+    #[test]
+    fn a_function_is_owned_by_the_path_before_its_last_separator() {
+        assert_eq!(owner_of("Mode.name"), Some("Mode"));
+        assert_eq!(owner_of("a.b:c"), Some("a.b"));
+        assert_eq!(owner_of("global"), None);
+        assert_eq!(owner_of("a.b c"), None);
     }
 
     #[test]
